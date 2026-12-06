@@ -334,10 +334,12 @@ export function HeroSection({ variant = "landing" }: HeroSectionProps) {
               className="w-full flex flex-col items-center"
             >
               <h1 className="text-3xl sm:text-4xl md:text-5xl font-normal tracking-tight text-text-primary mb-3 leading-[1.15]">
-                {currentStep.heading}
+                {variant === "landing" ? "Loop Launch, your Virtual CMO." : currentStep.heading}
               </h1>
-              <p className="text-text-secondary text-sm sm:text-base max-w-md mb-8 leading-relaxed font-normal">
-                {currentStep.subtext}
+              <p className="text-text-secondary text-sm sm:text-base max-w-lg mb-8 leading-relaxed font-normal">
+                {variant === "landing"
+                  ? "Loop Launch began as a marketing service. Loopy is our virtual CMO product\u2014drop your website below to scan your rivals, market, and weekly plan."
+                  : currentStep.subtext}
               </p>
 
               <div className="w-full max-w-lg mx-auto">

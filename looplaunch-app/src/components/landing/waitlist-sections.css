@@ -238,13 +238,12 @@
 .nw-ask + .nw-ask {
   border-top: 1px solid #7c3aed;
 }
-/* Each question on one line, so every answer sits on the same second line */
+/* Each question stays tidy, with answers sitting neatly beneath */
 .nw-ask-q {
-  font-size: clamp(22px, 2.2vw, 28px);
+  font-size: clamp(20px, 2.2vw, 28px);
   line-height: 1.2;
   font-weight: 500;
   letter-spacing: -0.02em;
-  white-space: nowrap;
 }
 .nw-ask-a {
   margin-top: 6px;
@@ -345,10 +344,9 @@
   display: flex;
   justify-content: center;
 }
-@media (min-width: 640px) {
-  /* Columns fit their question (then share the spare room), so "A marketing head?" never wraps */
+@media (min-width: 768px) {
   .nw-asks {
-    grid-template-columns: repeat(3, auto);
+    grid-template-columns: repeat(3, minmax(0, 1fr));
   }
   .nw-ask {
     padding: 24px 20px;
@@ -593,128 +591,6 @@
     margin: 0;
     padding: 0;
     gap: 24px;
-  }
-}
-
-/* ─── Built by people ─── */
-.nw-human-grid {
-  display: grid;
-  gap: 48px;
-  margin: 64px 0;
-}
-.nw-nums {
-  display: grid;
-  gap: 32px;
-}
-.nw-numblk {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-.nw-bignum {
-  font-weight: 600;
-  letter-spacing: -0.03em;
-  font-size: clamp(40px, 6vw, 72px);
-  line-height: 1.02;
-  font-variant-numeric: tabular-nums;
-  color: var(--nw-lilac);
-}
-.nw-human-grid .nw-body {
-  align-self: center;
-}
-@media (min-width: 768px) {
-  .nw-nums {
-    grid-template-columns: auto auto;
-    justify-content: start;
-    gap: 64px;
-  }
-}
-@media (min-width: 1024px) {
-  .nw-human-grid {
-    grid-template-columns: 1fr 1fr;
-    gap: 64px;
-    align-items: center;
-  }
-}
-.nw-compare table {
-  width: 100%;
-  border-collapse: collapse;
-  font-size: var(--nw-fs-small);
-}
-.nw-compare th,
-.nw-compare td {
-  text-align: left;
-  padding: 20px 16px;
-  border-bottom: 1px solid var(--nw-line);
-  vertical-align: top;
-}
-.nw-compare thead th,
-.nw-compare thead td {
-  color: var(--nw-muted);
-  font-weight: 500;
-  font-size: var(--nw-fs-eyebrow);
-  text-transform: uppercase;
-  letter-spacing: 0.16em;
-}
-.nw-compare tbody th {
-  font-weight: 500;
-  color: var(--nw-text-2);
-  width: 22%;
-}
-.nw-compare td {
-  color: var(--nw-muted);
-}
-.nw-compare .nw-ll {
-  color: var(--nw-text);
-}
-.nw-compare thead .nw-ll {
-  border-top: 2px solid var(--nw-line);
-  transition: border-color 0.6s var(--nw-ease) 0.3s;
-}
-.nw-compare.nw-lit thead .nw-ll {
-  border-top-color: var(--nw-accent);
-}
-@media (max-width: 767px) {
-  .nw-compare thead {
-    display: none;
-  }
-  .nw-compare tr {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-    gap: 4px 16px;
-    padding: 20px 0;
-    border-bottom: 1px solid var(--nw-line);
-  }
-  .nw-compare tbody th {
-    grid-column: 1 / -1;
-    width: auto;
-    padding: 0 0 8px;
-    border: 0;
-    font-size: var(--nw-fs-eyebrow);
-    text-transform: uppercase;
-    letter-spacing: 0.16em;
-    color: var(--nw-muted);
-  }
-  .nw-compare td {
-    padding: 8px 0 0;
-    border: 0;
-  }
-  .nw-compare td::before {
-    content: attr(data-l);
-    display: block;
-    font-size: var(--nw-fs-eyebrow);
-    color: var(--nw-muted);
-    margin-bottom: 4px;
-  }
-  .nw-compare td.nw-ll {
-    border-top: 2px solid var(--nw-line);
-    transition: border-color 0.6s var(--nw-ease) 0.3s;
-  }
-  .nw-compare td:not(.nw-ll) {
-    border-top: 2px solid transparent;
-  }
-  .nw-compare.nw-lit td.nw-ll {
-    border-top-color: var(--nw-accent);
   }
 }
 
