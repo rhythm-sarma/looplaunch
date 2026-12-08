@@ -98,11 +98,10 @@ const jsonLd = {
       "@type": "WebSite",
       "@id": `${siteUrl}/#website`,
       "url": siteUrl,
-      "name": "Loop Launch | Virtual CMO",
-      // The one-word spellings and product names people type into Google.
-      "alternateName": ["Loop Launch", "LoopLaunch", "Loopy", "Loopy Virtual CMO", "looplaunch.co"],
+      "name": "Loop Launch",
+      // The one-word spellings people type into Google, so "looplaunch" matches this site by name.
+      "alternateName": ["LoopLaunch", "looplaunch.co"],
       "description": siteConfig.description,
-      "publisher": { "@id": `${siteUrl}/#organization` },
       "inLanguage": "en-US",
     },
     {
@@ -111,24 +110,13 @@ const jsonLd = {
       "name": "Loop Launch",
       "url": siteUrl,
       "logo": `${siteUrl}/logo.png`,
-      "email": siteConfig.links.contact,
-      "sameAs": ["https://www.instagram.com/looplaunch.in/", siteConfig.links.twitter],
-      "description":
-        "Loop Launch began as a hands-on marketing service for founders and builds Loopy, its virtual CMO software product.",
     },
     {
       "@type": "SoftwareApplication",
       "@id": `${siteUrl}/#software`,
-      "name": "Loopy by Loop Launch",
-      "alternateName": ["Loopy", "Loop Launch Virtual CMO", "Virtual CMO"],
-      "url": `${siteUrl}/virtual-cmo`,
-      "description":
-        "Loopy is the virtual CMO product built by Loop Launch. It crawls your website, studies live Google competitors and ads, diagnoses positioning gaps, and writes a 7-day execution strategy.",
+      "name": "Loop Launch",
       "applicationCategory": "BusinessApplication",
-      "applicationSubCategory": "Virtual CMO",
       "operatingSystem": "Web Browser",
-      "creator": { "@id": `${siteUrl}/#organization` },
-      "publisher": { "@id": `${siteUrl}/#organization` },
       "offers": {
         "@type": "Offer",
         "price": "0",

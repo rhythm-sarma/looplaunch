@@ -199,9 +199,6 @@
   color: var(--muted);
   transition: color 0.2s ease;
 }
-.ll-nav__subnav {
-  display: none;
-}
 @media (hover: hover) and (pointer: fine) {
   .ll-nav__ig:hover {
     color: var(--ink);
@@ -213,13 +210,6 @@
   }
   .ll-nav__links a {
     display: none;
-  }
-  .ll-nav__subnav {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 8px 18px;
-    padding-bottom: 10px;
-    color: var(--muted);
   }
   /* Log in and Instagram stay on a phone: with the section links gone, Log in is the only way back into an account */
   .ll-nav__links a.ll-nav__login {

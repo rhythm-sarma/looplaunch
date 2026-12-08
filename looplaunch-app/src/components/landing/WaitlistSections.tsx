@@ -69,6 +69,7 @@ export function WaitlistSections() {
       <HowSection />
       <DemoSection />
       <GetSection />
+      <HumanSection />
       <TipsSection />
       <CredSection />
       <FaqSection />
@@ -135,7 +136,7 @@ function ProblemSection() {
               ))}
             </div>
             <p className="nw-pb-line" data-reveal>
-              So the team posts, but nobody decides what’s worth posting. That’s the gap Loopy, Loop Launch’s virtual CMO, fills.
+              So the team posts, but nobody decides what’s worth posting. That’s the gap Loopy fills.
             </p>
           </div>
         </div>
@@ -148,7 +149,7 @@ function ProblemSection() {
             </h2>
             <p className="nw-pb-line">
               Most founders don’t fail at marketing because they’re lazy, they fail because they only have 45 minutes a day
-              and zero roadmap. Loopy turns that 1 hour into an exact 7-day execution sprint.
+              and zero roadmap. Loop Launch turns that 1 hour into an exact 7-day execution sprint.
             </p>
           </div>
           <div className="nw-pb-side">
@@ -269,7 +270,7 @@ function HowSection() {
           <h2 className="nw-h2" id="how-h">
             One week. One clear plan. Built around you.
           </h2>
-          <p className="nw-sub">Here’s what Loopy, Loop Launch’s virtual CMO, does before it recommends a single move.</p>
+          <p className="nw-sub">Here’s what your virtual CMO does before it tells you anything.</p>
         </div>
         <div className="nw-timeline" ref={tlRef}>
           <svg className="nw-tl-line" ref={svgRef} aria-hidden="true">
@@ -289,13 +290,7 @@ function HowSection() {
         </div>
         <div className="nw-center-actions" data-reveal>
           <JoinButton>Get my 7-day strategy</JoinButton>
-          <p className="nw-small nw-muted">
-            Join the waitlist to be first in line, or{" "}
-            <Link href="/how-it-works" className="nw-strong underline underline-offset-4 hover:opacity-80">
-              see how the virtual CMO works
-            </Link>
-            .
-          </p>
+          <p className="nw-small nw-muted">Join the waitlist to be first in line.</p>
         </div>
       </div>
     </section>
@@ -398,7 +393,7 @@ function GetSection() {
   );
 }
 
-/* ─── Animated counter for credentials ─── */
+/* ─── Built by people: counters and the comparison ─── */
 
 function Counter({ to, comma = false }: { to: number; comma?: boolean }) {
   const ref = useRef<HTMLSpanElement>(null);
@@ -429,6 +424,72 @@ function Counter({ to, comma = false }: { to: number; comma?: boolean }) {
     };
   }, [to, comma]);
   return <span ref={ref}>{format(to)}</span>;
+}
+
+const COMPARE = [
+  ["Advice", "Same for everyone", "Built for your brand"],
+  ["Starting point", "A template", "Your business, your rivals, your market"],
+  ["What you get", "Ideas", "What to stop, what to start, what to do this week"],
+  ["Built by", "Whoever wrote the prompt", "11 people, 1,550+ hours"],
+];
+
+function HumanSection() {
+  const [compareRef, lit] = useSeen<HTMLDivElement>();
+  return (
+    <section className="nw-sec" id="human" aria-labelledby="human-h">
+      <div className="nw-wrap">
+        <h2 className="nw-h2 nw-narrow" id="human-h" data-reveal>
+          We’re not another AI tool. We’re your strategy and content engine.
+        </h2>
+        <div className="nw-human-grid">
+          <div className="nw-nums">
+            <div className="nw-numblk" data-reveal>
+              <span className="nw-bignum">
+                <Counter to={1550} comma />+
+              </span>
+              <span className="nw-small nw-muted">human brain hours, plugged into one system</span>
+            </div>
+            <div className="nw-numblk" data-reveal style={delay(80)}>
+              <span className="nw-bignum">
+                <Counter to={11} />
+              </span>
+              <span className="nw-small nw-muted">human brains who built it</span>
+            </div>
+          </div>
+          <p className="nw-body" data-reveal>
+            Eleven of us spent 1,550+ hours thinking, testing and arguing about what actually grows a young brand. All of
+            it went into one engine. So when Loopy looks at your business, it thinks the way a good CMO would: it asks
+            why, it checks your market, and it tells you straight.
+          </p>
+        </div>
+        <div className={`nw-compare${lit ? " nw-lit" : ""}`} ref={compareRef} data-reveal>
+          <table>
+            <caption className="nw-sr">Generic tools compared with Loopy</caption>
+            <thead>
+              <tr>
+                <td />
+                <th scope="col">Generic tools</th>
+                <th scope="col" className="nw-ll">
+                  Loopy
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              {COMPARE.map(([row, generic, loopy]) => (
+                <tr key={row}>
+                  <th scope="row">{row}</th>
+                  <td data-l="Generic tools">{generic}</td>
+                  <td className="nw-ll" data-l="Loopy">
+                    {loopy}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+  );
 }
 
 /* ─── A free tip per industry ─── */
@@ -516,19 +577,11 @@ function CredSection() {
     <section className="nw-sec" id="cred" aria-labelledby="cred-h">
       <div className="nw-wrap nw-cred">
         <h2 className="nw-h2" id="cred-h" data-reveal>
-          Loop Launch started as a marketing service.
+          We did this by hand first.
         </h2>
         <p className="nw-body" data-reveal>
-          Before Loopy became a software product, Loop Launch ran marketing by hand for about 1.8 years—working directly
-          with founders, organic first and community first. Loopy is our virtual CMO product built from that work, so
-          more founders can use the same thinking without an agency retainer.{" "}
-          <Link href="/virtual-cmo" className="nw-strong underline underline-offset-4 hover:opacity-80">
-            Meet Loopy, our virtual CMO →
-          </Link>{" "}
-          <span aria-hidden="true" className="nw-muted">·</span>{" "}
-          <Link href="/who-it-serves" className="nw-strong underline underline-offset-4 hover:opacity-80">
-            See who Loopy serves →
-          </Link>
+          Before Loopy was an engine, it was us. For about 1.8 years we ran marketing for founders ourselves, organic first
+          and community first. Loopy is everything we learned, built so more founders can have it.
         </p>
         <dl className="nw-stats">
           <div className="nw-stat" data-reveal>
@@ -692,16 +745,12 @@ function ByHandSlides() {
 
 const FAQS = [
   [
-    "What is the difference between Loop Launch and Loopy?",
-    "Loop Launch is the company—we began as a hands-on marketing service working with 43+ founders across 23+ industries. Loopy is our virtual CMO software product, built from everything we learned running those campaigns.",
+    "What is Loopy?",
+    "A virtual CMO for founders who can’t afford one yet. It studies your business, your competitors and your market, and tells you what to stop, what to start and what to do this week.",
   ],
   [
-    "What is a virtual CMO, and what does Loopy do?",
-    "Loopy is a virtual CMO for founders who don’t have a full-time CMO yet. It scans your website, studies your competitors and their Google ads, reads live buyer demand, diagnoses your positioning gap, and gives you what to stop, what to start, and what to do this week.",
-  ],
-  [
-    "Is Loopy just a generic AI tool?",
-    "No. It’s a strategy system built by 11 people over 1,550+ hours of real marketing service work. Live search data and competitor ads ground every answer; AI helps structure and communicate the plan.",
+    "Is this an AI tool?",
+    "It’s a strategy engine built by 11 people over 1,550+ hours. AI only helps polish the output. The thinking comes from us.",
   ],
   [
     "What’s a 7-day strategy?",
@@ -712,8 +761,8 @@ const FAQS = [
     "No. It starts from your business, your rivals and your market, so it can’t be anyone else’s.",
   ],
   [
-    "Who is Loopy for?",
-    "Founders and lean teams in fashion, food and beverage, beauty and personal care, SaaS, education, and local businesses—anyone who can execute for 45–60 minutes a day but needs senior marketing direction.",
+    "Who is it for?",
+    "Founders in fashion, food and beverage, and beauty and personal care. If you’re in something else, join anyway and tell us.",
   ],
   ["How much does it cost?", "Joining the waitlist is free. We’ll share pricing before launch."],
   [
@@ -817,12 +866,12 @@ export function WaitlistFooter() {
         <div className="nw-foot-row">
           <div className="nw-foot-brand">
             <Image src="/logo.png" alt="Loop Launch" width={97} height={32} />
-            <p>Loop Launch started as a marketing service. Loopy is our virtual CMO product.</p>
+            <p>Your virtual CMO. The brain working with you :)</p>
           </div>
           <nav className="nw-foot-links" aria-label="Footer">
-            <Link href="/virtual-cmo">Virtual CMO</Link>
-            <Link href="/how-it-works">How it works</Link>
-            <Link href="/who-it-serves">Who it serves</Link>
+            <a href="#how" onClick={(e) => jumpTo(e, "how")}>
+              How it works
+            </a>
             <a href="#faq" onClick={(e) => jumpTo(e, "faq")}>
               FAQ
             </a>

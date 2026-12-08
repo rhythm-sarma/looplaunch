@@ -11,24 +11,11 @@ import { NextResponse, type NextRequest } from "next/server";
 import { hasSupabaseAuthConfig, supabaseAuthConfig } from "@/lib/auth/config";
 import { canUseApp } from "@/lib/auth/team";
 
-/** Pages anyone may open: the waitlist itself, product pages, login, and files for search engines and browsers. */
-const PUBLIC_PATHS = [
-  "/",
-  "/virtual-cmo",
-  "/how-it-works",
-  "/who-it-serves",
-  "/waitlist",
-  "/login",
-  "/privacy",
-  "/terms",
-  "/robots.txt",
-  "/sitemap.xml",
-  "/manifest.webmanifest",
-];
+/** Pages anyone may open: the waitlist itself, login, and files for search engines and browsers. */
+const PUBLIC_PATHS = ["/", "/waitlist", "/login", "/privacy", "/terms", "/robots.txt", "/sitemap.xml", "/manifest.webmanifest"];
 
 function isPublicPath(pathname: string): boolean {
-  const normalized = pathname.length > 1 ? pathname.replace(/\/+$/, "") : pathname;
-  return PUBLIC_PATHS.includes(normalized) || normalized.startsWith("/auth/");
+  return PUBLIC_PATHS.includes(pathname) || pathname.startsWith("/auth/");
 }
 
 export async function proxy(request: NextRequest) {

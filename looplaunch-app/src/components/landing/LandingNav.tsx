@@ -6,17 +6,12 @@ import { INSTAGRAM_URL, InstagramIcon } from "@/components/brand/Instagram";
 import { LogoMenu } from "@/components/brand/LogoMenu";
 import { smoothScrollTo } from "@/lib/smooth-scroll";
 
-export interface NavLinkItem {
-  label: string;
-  href: string;
-}
-
 interface LandingNavProps {
   onGetStarted?: () => void;
   /** Text of the purple button, e.g. "Join waitlist" while the site is invite-only. */
   ctaLabel?: string;
-  /** Nav links; product pages and section anchors. */
-  links?: NavLinkItem[];
+  /** Section links; the original landing page's by default. */
+  links?: { label: string; id: string }[];
   /**
    * The waitlist page sets this to false: no "Log in" link (the team logs in from the
    * footer) and a plain logo, since the logo menu offers to start an analysis.
@@ -24,10 +19,10 @@ interface LandingNavProps {
   appLinks?: boolean;
 }
 
-const LINKS: NavLinkItem[] = [
-  { label: "Virtual CMO", href: "/virtual-cmo" },
-  { label: "How it works", href: "/how-it-works" },
-  { label: "Who it serves", href: "/who-it-serves" },
+const LINKS = [
+  { label: "How it works", id: "how-it-works" },
+  { label: "Ask it", id: "ask" },
+  { label: "What you get", id: "features" },
 ];
 
 export function LandingNav({ onGetStarted, ctaLabel = "Get started", links = LINKS, appLinks = true }: LandingNavProps) {
@@ -48,17 +43,11 @@ export function LandingNav({ onGetStarted, ctaLabel = "Get started", links = LIN
         {appLinks ? <LogoMenu>{logo}</LogoMenu> : <Link href="/">{logo}</Link>}
 
         <nav className="ll-nav__links ll-small" aria-label="Main">
-          {links.map((link) =>
-            link.href.startsWith("#") ? (
-              <a key={link.href} href={link.href} onClick={(e) => jump(e, link.href.slice(1))} className="ll-link">
-                {link.label}
-              </a>
-            ) : (
-              <Link key={link.href} href={link.href} className="ll-link">
-                {link.label}
-              </Link>
-            )
-          )}
+          {links.map((link) => (
+            <a key={link.id} href={`#${link.id}`} onClick={(e) => jump(e, link.id)} className="ll-link">
+              {link.label}
+            </a>
+          ))}
           {appLinks && (
             <Link href="/login" className="ll-link ll-nav__login">
               Log in
@@ -78,20 +67,6 @@ export function LandingNav({ onGetStarted, ctaLabel = "Get started", links = LIN
           </button>
         </nav>
       </div>
-
-      <nav className="ll-wrap ll-nav__subnav ll-small" aria-label="Mobile sections">
-        {links.map((link) =>
-          link.href.startsWith("#") ? (
-            <a key={link.href} href={link.href} onClick={(e) => jump(e, link.href.slice(1))} className="ll-link">
-              {link.label}
-            </a>
-          ) : (
-            <Link key={link.href} href={link.href} className="ll-link">
-              {link.label}
-            </Link>
-          )
-        )}
-      </nav>
     </header>
   );
 }
