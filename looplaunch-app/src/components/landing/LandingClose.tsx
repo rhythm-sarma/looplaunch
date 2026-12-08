@@ -21,7 +21,7 @@ export function LandingClose({ inviteLogin = false }: { inviteLogin?: boolean })
       <div className="ll-grid ll-close__top ll-small">
         <div className="ll-close__notes">
           <b className="text-[17px] font-semibold">Loop Launch</b>
-          <span>Loopy by Loop Launch · Virtual CMO</span>
+          <span>Your AI CMO, in invite-only beta.</span>
           <span>Market. Reach. Repeat.</span>
         </div>
         <a href="#hero-section" onClick={toTop} className="ll-link underline">
@@ -55,16 +55,7 @@ export function LandingClose({ inviteLogin = false }: { inviteLogin?: boolean })
       </div>
 
       <div className="ll-close__meta ll-small">
-        <nav aria-label="Product and legal">
-          <Link href="/virtual-cmo" className="ll-link underline">
-            Virtual CMO
-          </Link>
-          <Link href="/how-it-works" className="ll-link underline">
-            How it works
-          </Link>
-          <Link href="/who-it-serves" className="ll-link underline">
-            Who it serves
-          </Link>
+        <nav aria-label="Legal">
           <Link href="/privacy" className="ll-link underline">
             Privacy
           </Link>

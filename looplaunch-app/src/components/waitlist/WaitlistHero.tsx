@@ -55,24 +55,25 @@ export function WaitlistHero() {
       />
 
       <motion.div
-        initial={false}
+        initial={{ opacity: 0, y: 16 }}
         animate={{ opacity: 1, y: 0 }}
+        transition={{ duration: 0.7, delay: 0.4, ease: "easeOut" }}
         className="relative z-10 my-auto flex w-full max-w-xl flex-col items-center py-10 text-center"
       >
         <span className="mb-6 rounded-full border border-white/15 bg-black/40 px-4 py-1.5 text-sm font-medium text-text-secondary backdrop-blur">
-          Loop Launch | Virtual CMO
+          Loop Launch
         </span>
-        {/* Scales down on the narrowest phones so "Loop Launch," stays on one line */}
+        {/* Scales down on the narrowest phones so "Your Virtual CMO is" stays on one line */}
         <h1 className="text-[clamp(1.75rem,9.2vw,2.25rem)] font-semibold leading-tight tracking-tight sm:text-6xl">
-          Loop Launch,
+          Your Virtual CMO is
           <br />
-          your Virtual CMO.
+          almost here.
         </h1>
         {/* One clause per line from sm up, so the lines stack evenly; phones balance the first two and
             keep the bold call to action on its own line */}
-        <p className="mt-5 max-w-2xl text-base text-balance text-text-secondary sm:text-lg">
-          <span className="sm:block">Loop Launch started as a marketing service. Loopy is our virtual CMO product.</span>{" "}
-          <span className="sm:block">It scans your business, competitors and market, then tells you what to do this week.</span>{" "}
+        <p className="mt-5 max-w-xl text-base text-balance text-text-secondary sm:text-lg">
+          <span className="sm:block">It scans your business, competitors and market,</span>{" "}
+          <span className="sm:block">then tells you exactly what to do this week.</span>{" "}
           <span className="mt-1 block font-bold text-text-primary sm:mt-0">Join the waitlist for early access.</span>
         </p>
 

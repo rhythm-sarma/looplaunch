@@ -19,9 +19,8 @@ export default function PrivacyPage() {
       updated="November 23, 2026"
       intro={
         <p>
-          Loop Launch (&ldquo;we&rdquo;, &ldquo;us&rdquo;) runs looplaunch.co, home of Loopy, our virtual CMO product
-          for businesses. This policy explains what we collect, why we collect it, and the choices you have. Questions?
-          Email <Email />.
+          Loop Launch (&ldquo;we&rdquo;, &ldquo;us&rdquo;) runs looplaunch.co, an AI marketing strategist for businesses.
+          This policy explains what we collect, why we collect it, and the choices you have. Questions? Email <Email />.
         </p>
       }
     >

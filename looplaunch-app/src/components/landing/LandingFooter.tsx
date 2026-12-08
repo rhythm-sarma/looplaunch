@@ -29,16 +29,16 @@ export function LandingFooter({ inviteLogin = false }: LandingFooterProps) {
           </span>
         </div>
 
-        {/* Links to public product and legal pages */}
+        {/* Links. Section links start with "/" so they also work from the legal pages. */}
         <nav className="flex flex-wrap items-center justify-center gap-x-6 gap-y-3 sm:gap-x-8 text-xs sm:text-sm">
-          <Link href="/virtual-cmo" className={LINK}>
-            Virtual CMO
+          <Link href="/#what-is-it" className={LINK}>
+            Product
           </Link>
-          <Link href="/how-it-works" className={LINK}>
+          <Link href="/#how-it-works" className={LINK}>
             How it works
           </Link>
-          <Link href="/who-it-serves" className={LINK}>
-            Who it serves
+          <Link href="/#strategy-output" className={LINK}>
+            Strategy
           </Link>
           <a href={`mailto:${siteConfig.links.contact}`} className={LINK}>
             Contact
