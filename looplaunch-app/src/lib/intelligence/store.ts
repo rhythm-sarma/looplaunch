@@ -389,6 +389,37 @@ export async function addMessageToSession(
 }
 
 /**
+ * Change fields on one saved message (a strategy's plan, its scripts, the days ticked off).
+ * Works on the session's own messages array, like addMessageToSession, so an answer added
+ * meanwhile isn't lost. Returns the updated message, or null if it isn't there.
+ */
+export async function updateMessage(
+  sessionId: string,
+  messageId: string,
+  patch: Partial<Omit<ChatMessage, "id" | "role">>
+): Promise<ChatMessage | null> {
+  const session = await getSession(sessionId);
+  const messages = session?.messages;
+  const index = messages?.findIndex((m) => m.id === messageId) ?? -1;
+  if (!session || !messages || index < 0) return null;
+
+  messages[index] = { ...messages[index], ...patch };
+  session.updatedAt = new Date().toISOString();
+  getMemoryStore().set(sessionId, session);
+
+  try {
+    const supabase = getSupabase();
+    if (supabase) {
+      const { error } = await supabase.from(SESSIONS_TABLE).update({ messages, updated_at: session.updatedAt }).eq("id", sessionId);
+      if (error) console.warn(`[Supabase Store] Error updating a message in session ${sessionId}:`, error.message);
+    }
+  } catch (error) {
+    console.warn(`[Supabase Store] Error updating a message in session ${sessionId}:`, error);
+  }
+  return messages[index];
+}
+
+/**
  * Get the full conversation history for a session.
  */
 export async function getSessionMessages(sessionId: string): Promise<ChatMessage[]> {

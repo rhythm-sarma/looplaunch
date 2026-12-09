@@ -23,7 +23,7 @@
   --text-placeholder: #52525B;
 
   /* Semantic Accents */
-  --accent-purple: #8B5CF6;       /* 14-day roadmap and related actions */
+  --accent-purple: #8B5CF6;       /* The brand purple: plan progress, ticks and related actions */
   --accent-yellow: #FACC15;       /* 7-day sprint and related actions */
   --accent-green: #10B981;        /* Intelligence-ready and active indicators */
   --error: #EF4444;

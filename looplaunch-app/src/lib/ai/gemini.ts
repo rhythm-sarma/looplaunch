@@ -24,11 +24,13 @@ import {
   buildMarketAnalysisPrompt,
   buildDiagnosisPrompt,
   buildConversationalAdvisorPrompt,
+  isIndia,
   marketBrief,
 } from "./prompts";
 import type { QueryAnalysis } from "./query-classifier";
 import { buildResearchBrief } from "./research-brief";
 import { stripDashes } from "../intelligence/humanize";
+import { modelWithFallback } from "./model-fallback";
 
 // ──────────────────────────────────────────────
 // Singleton Client
@@ -47,32 +49,22 @@ function getClient(): GoogleGenerativeAI | null {
   return genAI;
 }
 
-function getModel(modelName = "gemini-3.5-flash-lite") {
+/**
+ * flash-lite, switching to gemini-3.5-flash while Google says flash-lite is busy. JSON mode,
+ * because answers are always parsed as JSON: without it, gemini-3.5-flash sometimes broke
+ * the JSON of a strategy, which cost a whole second try.
+ */
+function getModel() {
   const client = getClient();
   if (!client) return null;
-
-  return client.getGenerativeModel({
-    model: modelName,
-    generationConfig: {
-      temperature: 0.3,
-      maxOutputTokens: 4096,
-    },
-  });
+  return modelWithFallback(client, { temperature: 0.3, maxOutputTokens: 4096, responseMimeType: "application/json" });
 }
 
 /** Same model, told to answer in JSON. Lower token caps keep short tasks fast. */
 function getJsonModel(maxOutputTokens: number, temperature = 0.2) {
   const client = getClient();
   if (!client) return null;
-
-  return client.getGenerativeModel({
-    model: "gemini-3.5-flash-lite",
-    generationConfig: {
-      temperature,
-      maxOutputTokens,
-      responseMimeType: "application/json",
-    },
-  });
+  return modelWithFallback(client, { temperature, maxOutputTokens, responseMimeType: "application/json" });
 }
 
 /**
@@ -222,7 +214,8 @@ export async function answerQuestion(
   conversationSummary?: string,
   analysis?: QueryAnalysis,
   frameworkContext?: string,
-  onboardingInput?: OnboardingInput
+  onboardingInput?: OnboardingInput,
+  sectionContext?: string
 ): Promise<StrategicAnswer> {
   const model = getModel();
 
@@ -275,6 +268,7 @@ Content: ${r.content}`
       intentGuidance: analysis?.guidance,
       resolvedReference: analysis?.resolvedReference,
       frameworkContext,
+      sectionContext,
     });
 
     const parsed = await withRetry("answerQuestion", async () => {
@@ -685,4 +679,144 @@ Reply with JSON only: {"hooks": [{"n": 1, "hook": "..."}], "captions": ["...", "
       .slice(0, 3)
       .map((x) => stripDashes(x.trim()).slice(0, 600)),
   };
+}
+
+// ──────────────────────────────────────────────
+// The analysis page's tabs: a strategy laid out as a plan, and its scripts
+// ──────────────────────────────────────────────
+
+type BusinessBrief = Pick<CompanyIntelligence, "name" | "industry" | "description"> &
+  Partial<Pick<CompanyIntelligence, "category" | "targetSegments" | "currentChannels" | "brandTone" | "products">>;
+
+function aboutBusiness(c: BusinessBrief): string {
+  return [
+    `Business: ${c.name}${c.industry ? ` (${c.industry})` : ""}.`,
+    c.category ? `They sell: ${c.category}.` : "",
+    c.description ? `About: ${c.description}` : "",
+    c.products?.length ? `Products: ${c.products.slice(0, 8).join(", ")}.` : "",
+    c.targetSegments?.length ? `Buyers: ${c.targetSegments.slice(0, 4).join("; ")}.` : "",
+    c.currentChannels?.length ? `Channels they use now: ${c.currentChannels.slice(0, 6).join(", ")}.` : "",
+    c.brandTone ? `Brand voice: ${c.brandTone}.` : "",
+  ]
+    .filter(Boolean)
+    .join("\n")
+    .slice(0, 1800);
+}
+
+/** Strings cleaned of dashes all the way down; the page's validators (lib/intelligence/plan.ts) check the shape. */
+function undash(value: unknown): unknown {
+  if (typeof value === "string") return stripDashes(value);
+  if (Array.isArray(value)) return value.map(undash);
+  if (value && typeof value === "object") return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, undash(v)]));
+  return value;
+}
+
+const VOICE_RULES = `Write in plain words, like a friendly marketer talking to a small business owner: "you" and "your", contractions, short sentences. Never use em dashes (—), en dashes (–) or a spaced hyphen as a dash. No emoji. Don't invent facts about the business, prices, results or numbers that aren't in the strategy or the business details.`;
+
+export interface StrategyPlanInput {
+  company: BusinessBrief;
+  market?: ResearchMarket;
+  /** The whole strategy answer */
+  strategy: string;
+  /** Its days, in order, as the strategy's "7 DAYS" section writes them */
+  days: Array<{ day: string; task: string }>;
+}
+
+/**
+ * Lays a strategy out for the analysis page's Strategy tab: the big idea, the number to grow and
+ * the kill signal, a title, time, steps and reason for each day, what to stop and start, and the
+ * strategy's main sections. One call, unchecked (cleanPlan checks it); throws if the model is
+ * unavailable.
+ */
+export async function writeStrategyPlan(input: StrategyPlanInput): Promise<unknown> {
+  const model = getJsonModel(6000, 0.3);
+  if (!model) throw new Error("GEMINI_API_KEY not configured");
+
+  const prompt = `You are Loopy, the virtual CMO inside Loop Launch. You wrote the strategy below for a founder. Their analysis page shows it as a plan they can work through, not as a wall of text, so lay it out.
+
+${aboutBusiness(input.company)}
+
+${marketBrief(input.market)}
+The strategy:
+<<<
+${input.strategy.slice(0, 12000)}
+>>>
+
+Its days, in order:
+${input.days.map((d, i) => `${i + 1}. ${d.day}: ${d.task}`).join("\n")}
+
+Write, staying faithful to the strategy (its hooks, channels, numbers and KPIs) and adding nothing it doesn't support:
+- "bigIdea": {"line": the one idea the whole plan rests on, under 12 words, said the way a founder would repeat it to a friend; "detail": one or two sentences on what it means in practice for this business}.
+- "northStar": {"metric": the one number to grow, from the strategy's KPI; "how": when and where to check it, one sentence}.
+- "killSignal": {"signal": the result that says the approach isn't working, from the strategy; "action": what to change first when it happens, one sentence}.
+- "days": one entry per day above, with "n" (1 for the first day): "title" (2 to 5 words, for a small calendar cell, like "Fix the first impression"), "minutes" (a whole number, how long the day takes a founder), "steps" (3 or 4 steps in order, each starting with a verb and specific to this business), "why" (one sentence on why the day matters).
+- "stop": 2 to 4 things to stop doing, each one sentence. Use the strategy's STOP points when it has them.
+- "start": 2 to 4 things to start doing, each one sentence. Use the strategy's START points when it has them.
+- "sections": 4 to 6 of the strategy's main parts, each {"title": 1 to 3 words like "Positioning", "Audience", "Channels", "Content pillars", "Offer", "Competitors"; "body": 2 or 3 sentences}. Don't repeat the days, stop and start, or what to track.
+
+${VOICE_RULES}
+
+Reply with JSON only: {"bigIdea": {"line": "...", "detail": "..."}, "northStar": {"metric": "...", "how": "..."}, "killSignal": {"signal": "...", "action": "..."}, "days": [{"n": 1, "title": "...", "minutes": 45, "steps": ["..."], "why": "..."}], "stop": ["..."], "start": ["..."], "sections": [{"title": "...", "body": "..."}]}`;
+
+  const raw = await withRetry("writeStrategyPlan", async () => {
+    const result = await model.generateContent(prompt);
+    return parseJsonResponse<Record<string, unknown>>(result.response.text());
+  });
+  return undash(raw);
+}
+
+export interface VideoScriptsInput {
+  company: BusinessBrief;
+  market?: ResearchMarket;
+  strategy: string;
+  /** The plan's days, so each script can be tied to the day it's filmed or posted */
+  days: Array<{ day: string; title: string; task: string }>;
+}
+
+/**
+ * Ready-to-film short videos for a strategy, for the Content tab: 4 to 6, each with its hook,
+ * opening shot, words, shots, on-screen text and call to action. One call, unchecked
+ * (cleanScripts checks it); throws if the model is unavailable.
+ */
+export async function writeVideoScripts(input: VideoScriptsInput): Promise<unknown> {
+  const model = getJsonModel(7000, 0.6);
+  if (!model) throw new Error("GEMINI_API_KEY not configured");
+
+  const india = isIndia(input.market);
+  const formats = india ? '"Reel" (Instagram) or "Short" (YouTube); TikTok is banned in India, never suggest it' : '"Reel" (Instagram), "TikTok" or "Short" (YouTube)';
+
+  const prompt = `You are Loopy, the virtual CMO inside Loop Launch. The founder is following the strategy below and asked for ready-to-film scripts for its short videos. Write scripts they can shoot today on a phone, with no crew.
+
+${aboutBusiness(input.company)}
+
+${marketBrief(input.market)}
+The strategy:
+<<<
+${input.strategy.slice(0, 12000)}
+>>>
+
+The plan's days:
+${input.days.map((d, i) => `${i + 1}. ${d.day} (${d.title}): ${d.task}`).join("\n")}
+
+Write 4 to 6 scripts. Cover the videos the strategy and its days call for first, then add the ones that would sell best for this business. For each:
+- "format": ${formats}.
+- "length": like "About 25 seconds" (15 to 45 seconds).
+- "title": what the video is, under 9 words.
+- "hook": the exact first words said or shown in the first 3 seconds, in quotes, written to stop the scroll for this buyer.
+- "openingShot": what's on screen in those 3 seconds, one sentence.
+- "say": the full spoken words, start to end, in the brand's voice; 40 to 110 words.
+- "film": the shots to record, in order, one short line each, separated by line breaks.
+- "onScreenText": the words on screen for people watching with the sound off, under 8 words.
+- "cta": how to get viewers from the video to buying or messaging, one sentence that names a real place from the strategy or the business details (a link in bio, DMs, WhatsApp, the website).
+- "day": the number of the plan day to post it on (1 for the first day), or 0 if it doesn't fit a day. Give every script its own day: when the plan films two videos on one day, post them on that day and a later one. Never put two scripts on the same day.
+
+${VOICE_RULES}
+
+Reply with JSON only: {"scripts": [{"format": "Reel", "length": "About 25 seconds", "title": "...", "hook": "...", "openingShot": "...", "say": "...", "film": "...", "onScreenText": "...", "cta": "...", "day": 2}]}`;
+
+  const raw = await withRetry("writeVideoScripts", async () => {
+    const result = await model.generateContent(prompt);
+    return parseJsonResponse<Record<string, unknown>>(result.response.text());
+  });
+  return undash(raw);
 }

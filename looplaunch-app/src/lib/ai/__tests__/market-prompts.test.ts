@@ -64,10 +64,12 @@ describe("Gemini writes for the market the analysis researched", () => {
     assert.match(marketBrief(research("India", "Pune").market), /buyers in Pune, India/);
   });
 
-  test("an Indian 7-day strategy asks for Reels and Shorts scripts, never TikToks", () => {
+  test("an Indian 7-day strategy writes Reels and Shorts scripts when asked, never TikToks", () => {
     const prompt = strategyPrompt(marketIntel(research("India")));
     assert.match(prompt, /MARKET: INDIA/);
-    assert.match(prompt, /Generate scripts for the recommended Reels and Shorts/);
+    assert.match(prompt, /asks for scripts for the Reels and Shorts by name/);
+    // Scripts come from the analysis page's Content tab now, so strategies don't offer them.
+    assert.doesNotMatch(prompt, /MUST explicitly conclude your response by asking/);
     assert.doesNotMatch(prompt.replace("TikTok is banned in India", ""), /tiktok/i);
   });
 
@@ -75,7 +77,7 @@ describe("Gemini writes for the market the analysis researched", () => {
     const us = strategyPrompt(marketIntel(research("United States", "Austin")));
     assert.match(us, /MARKET: UNITED STATES/);
     assert.match(us, /buyers in Austin, United States/);
-    assert.match(us, /Generate scripts for the recommended Reels and TikToks/);
+    assert.match(us, /asks for scripts for the Reels and TikToks by name/);
     assert.doesNotMatch(us, /₹/);
 
     assert.doesNotMatch(strategyPrompt(marketIntel(undefined)), /═══ MARKET/);

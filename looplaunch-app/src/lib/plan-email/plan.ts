@@ -94,10 +94,10 @@ function plainText(markdown: string): string {
 }
 
 /**
- * The plan's steps in day order (Monday's first). Reads the "7 DAYS" section when there is one,
- * so a later line that happens to start with "Sun-" can't sneak in.
+ * The plan's days in order (Monday's first), each with its step. Reads the "7 DAYS" section when
+ * there is one, so a later line that happens to start with "Sun-" can't sneak in.
  */
-export function planSteps(markdown: string): string[] {
+export function planDayLines(markdown: string): { day: string; step: string }[] {
   const lines = markdown.split(/\r?\n/);
   const heading = lines.findIndex((line) => /^\s*#{1,6}\s*.*\b7[\s-]*DAYS?\b/i.test(line));
   const byDay = new Map<string, string>();
@@ -112,7 +112,12 @@ export function planSteps(markdown: string): string[] {
     if (step && !byDay.has(day)) byDay.set(day, step);
   }
 
-  return DAY_ORDER.filter((day) => byDay.has(day)).map((day) => byDay.get(day)!);
+  return DAY_ORDER.filter((day) => byDay.has(day)).map((day) => ({ day, step: byDay.get(day)! }));
+}
+
+/** The plan's steps in day order (Monday's first), as the daily emails send them. */
+export function planSteps(markdown: string): string[] {
+  return planDayLines(markdown).map((d) => d.step);
 }
 
 /** The newest answer that has a day-by-day plan, if any. */

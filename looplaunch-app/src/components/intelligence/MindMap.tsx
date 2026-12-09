@@ -2,21 +2,21 @@
 
 import { useEffect, useState } from "react";
 import { motion, AnimatePresence, useReducedMotion } from "motion/react";
-import { ChevronRight, X } from "lucide-react";
-import { LoopyMascot } from "@/components/loopy/LoopyMascot";
-import type { MindMapData } from "@/lib/intelligence/mind-map";
+import { ChevronRight } from "lucide-react";
+import type { MindMapData, MindMapLink } from "@/lib/intelligence/mind-map";
 
 /**
- * A simple mind map of one answer, for people who'd rather not read the whole thing.
- * Sections become branches and each step becomes a short point (parsed in
- * lib/intelligence/mind-map.ts). Tapping a branch opens it; tapping a point shows the full
- * step right inside the map.
+ * The plan as a mind map, for people who'd rather not read the whole thing: the analysis page's
+ * Mind map tab. Branches are the plan's parts (lib/intelligence/plan.ts mindMapFromPlan, or the
+ * answer's sections via lib/intelligence/mind-map.ts for older analyses). Tapping a branch opens
+ * it; tapping a point shows it in full, with a link to its place in the other tabs.
  *
- * When it opens, the map grows out from the centre: the centre pops in, then each branch's line
- * draws out and its box slides in, one after another, then the open branch's points the same way.
+ * Every time the tab opens, the map grows out from the centre: the centre pops in, then each
+ * branch's line draws out and its box slides in, one after another, then the open branch's
+ * points the same way.
  */
 
-export { parseMindMap, type MindMapBranch, type MindMapData, type MindMapLeaf } from "@/lib/intelligence/mind-map";
+export { parseMindMap, type MindMapBranch, type MindMapData, type MindMapLeaf, type MindMapLink } from "@/lib/intelligence/mind-map";
 
 // ──────────────────────────────────────────────
 // Dialog
@@ -83,30 +83,21 @@ const Stub = ({ delay }: { delay: number | null }) => (
   <Line axis="x" delay={delay} className="hidden lg:block h-px shrink-0" style={{ width: ARM, marginTop: NODE_H / 2, background: LINE }} />
 );
 
-interface MindMapDialogProps {
-  open: boolean;
-  onClose: () => void;
-  data: MindMapData | null;
+interface MindMapViewProps {
+  data: MindMapData;
+  /** Takes an opened point to its place in the other tabs */
+  onOpenLink?: (link: MindMapLink) => void;
 }
 
-export function MindMapDialog({ open, onClose, data }: MindMapDialogProps) {
+const LINK_LABEL = (link: MindMapLink) => ("script" in link ? "Open the script" : "Open in Strategy");
+
+/** The map in its own card, with "Open all". Mounts each time the tab opens, so the map grows every time. */
+export function MindMapView({ data, onOpenLink }: MindMapViewProps) {
   const [openBranches, setOpenBranches] = useState<Set<number>>(() => new Set([0]));
   const [openLeaf, setOpenLeaf] = useState<string | null>(null);
   const [showSummary, setShowSummary] = useState(false);
 
-  useEffect(() => {
-    if (!open) return;
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
-    window.addEventListener("keydown", onKey);
-    const prev = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
-    return () => {
-      window.removeEventListener("keydown", onKey);
-      document.body.style.overflow = prev;
-    };
-  }, [open, onClose]);
-
-  const branchCount = data?.branches.length ?? 0;
+  const branchCount = data.branches.length;
   const allOpen = branchCount > 0 && openBranches.size === branchCount;
 
   const toggleBranch = (i: number) =>
@@ -118,77 +109,45 @@ export function MindMapDialog({ open, onClose, data }: MindMapDialogProps) {
     });
 
   return (
-    <AnimatePresence>
-      {open && data && (
-        <motion.div
-          className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-6 bg-black/75"
-          initial={{ opacity: 0 }}
-          animate={{ opacity: 1 }}
-          exit={{ opacity: 0 }}
-          onClick={onClose}
-        >
-          <motion.div
-            role="dialog"
-            aria-modal="true"
-            aria-label="Mind map of this answer"
-            className="relative w-full max-w-xl lg:max-w-5xl max-h-full flex flex-col rounded-[20px] bg-[#111114] overflow-hidden"
-            initial={{ y: 16, scale: 0.98 }}
-            animate={{ y: 0, scale: 1 }}
-            exit={{ y: 10, scale: 0.98 }}
-            transition={{ type: "spring", stiffness: 280, damping: 26 }}
-            onClick={(e) => e.stopPropagation()}
+    <section aria-labelledby="mind-map-title" className="rounded-[20px] bg-[#111114] overflow-hidden">
+      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 px-5 sm:px-6 pt-5">
+        <div className="min-w-0">
+          <h2 id="mind-map-title" className="text-[16px] font-semibold text-[#F4F4F5]">
+            Mind map
+          </h2>
+          <p className="mt-0.5 text-[14px] leading-snug text-[#B4B4BC]">Tap a branch to open it, and a point to read it in full.</p>
+        </div>
+        {branchCount > 1 && (
+          <button
+            type="button"
+            onClick={() => {
+              setOpenBranches(allOpen ? new Set() : new Set(data.branches.map((_, i) => i)));
+              setOpenLeaf(null);
+            }}
+            className="h-9 px-4 rounded-full bg-[#1C1C21] hover:bg-[#232329] text-[14px] font-medium text-[#F4F4F5] active:scale-[0.98] transition cursor-pointer"
           >
-            <div className="flex items-center justify-between gap-3 px-4 sm:px-5 py-3 border-b border-[#1F1F24]">
-              <div className="flex items-center gap-2.5 min-w-0">
-                <LoopyMascot size={30} />
-                <div className="min-w-0">
-                  <h2 className="text-[15px] font-semibold text-[#F4F4F5] truncate">Mind map</h2>
-                  <p className="text-[13px] leading-snug text-[#B4B4BC] sm:truncate">Tap a branch to open it. Tap a point to read the full step.</p>
-                </div>
-              </div>
-              <div className="flex items-center gap-1 shrink-0">
-                {branchCount > 1 && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setOpenBranches(allOpen ? new Set() : new Set(data.branches.map((_, i) => i)));
-                      setOpenLeaf(null);
-                    }}
-                    className="px-3 h-8 rounded-full text-[13px] font-medium text-[#B4B4BC] hover:text-[#F4F4F5] hover:bg-[#1C1C21] transition-colors cursor-pointer"
-                  >
-                    {allOpen ? "Close all" : "Open all"}
-                  </button>
-                )}
-                <button
-                  type="button"
-                  onClick={onClose}
-                  className="w-8 h-8 rounded-full flex items-center justify-center text-[#B4B4BC] hover:text-[#F4F4F5] hover:bg-[#1C1C21] transition-colors cursor-pointer"
-                  aria-label="Close mind map"
-                >
-                  <X className="w-4 h-4" />
-                </button>
-              </div>
-            </div>
+            {allOpen ? "Close all" : "Open all"}
+          </button>
+        )}
+      </div>
 
-            <div className="overflow-auto px-4 sm:px-8 py-6">
-              {branchCount === 0 ? (
-                <p className="text-[14px] text-[#B4B4BC] text-center py-10">This answer is too short for a mind map.</p>
-              ) : (
-                <MindMapTree
-                  data={data}
-                  openBranches={openBranches}
-                  toggleBranch={toggleBranch}
-                  openLeaf={openLeaf}
-                  setOpenLeaf={setOpenLeaf}
-                  showSummary={showSummary}
-                  setShowSummary={setShowSummary}
-                />
-              )}
-            </div>
-          </motion.div>
-        </motion.div>
-      )}
-    </AnimatePresence>
+      <div className="overflow-x-auto px-4 sm:px-8 pt-6 pb-8">
+        {branchCount === 0 ? (
+          <p className="text-[14px] text-[#B4B4BC] text-center py-10">This strategy is too short for a mind map.</p>
+        ) : (
+          <MindMapTree
+            data={data}
+            openBranches={openBranches}
+            toggleBranch={toggleBranch}
+            openLeaf={openLeaf}
+            setOpenLeaf={setOpenLeaf}
+            showSummary={showSummary}
+            setShowSummary={setShowSummary}
+            onOpenLink={onOpenLink}
+          />
+        )}
+      </div>
+    </section>
   );
 }
 
@@ -204,10 +163,11 @@ interface MindMapTreeProps {
   setOpenLeaf: (key: string | null) => void;
   showSummary: boolean;
   setShowSummary: (fn: (s: boolean) => boolean) => void;
+  onOpenLink?: (link: MindMapLink) => void;
 }
 
 /** Mounts each time the map opens, so the map grows out from the centre every time. */
-function MindMapTree({ data, openBranches, toggleBranch, openLeaf, setOpenLeaf, showSummary, setShowSummary }: MindMapTreeProps) {
+function MindMapTree({ data, openBranches, toggleBranch, openLeaf, setOpenLeaf, showSummary, setShowSummary, onOpenLink }: MindMapTreeProps) {
   const reduce = useReducedMotion();
   const branchCount = data.branches.length;
   // Points that are open when the map opens wait for the branches; ones opened later grow at once.
@@ -298,40 +258,59 @@ function MindMapTree({ data, openBranches, toggleBranch, openLeaf, setOpenLeaf, 
                       return (
                         <li key={key} className="relative" style={{ paddingLeft: ARM, paddingTop: ROW_PAD, paddingBottom: ROW_PAD }}>
                           <Connector first={li === 0} last={li === branch.leaves.length - 1} delay={at(leafGrow)} />
-                          <motion.button
-                            type="button"
-                            onClick={() => leaf.detail && setOpenLeaf(leafOpen ? null : key)}
-                            aria-expanded={leaf.detail ? leafOpen : undefined}
-                            className={`w-full lg:w-72 text-left rounded-xl border px-3 py-2.5 transition-colors ${
-                              leaf.detail ? "cursor-pointer hover:border-[#3F3F46]" : "cursor-default"
-                            } ${leafOpen ? "bg-[#17171B]" : "bg-[#111114] border-[#27272A]"}`}
-                            style={{ minHeight: NODE_H, borderColor: leafOpen ? `${hue}99` : undefined }}
-                            {...nodeIn(at(leafGrow + 0.1))}
-                          >
-                            <span className="flex items-start justify-between gap-2">
-                              <span className="text-[13px] leading-5 text-[#E4E4E7]">{leaf.label}</span>
-                              {leaf.detail && (
-                                <ChevronRight
-                                  className={`w-3.5 h-3.5 mt-[3px] text-[#8B8B94] shrink-0 transition-transform duration-200 ${leafOpen ? "rotate-90" : ""}`}
-                                />
-                              )}
-                            </span>
-                            <AnimatePresence initial={false}>
-                              {leafOpen && leaf.detail && (
-                                <motion.span
-                                  className="block overflow-hidden"
-                                  initial={{ height: 0, opacity: 0 }}
-                                  animate={{ height: "auto", opacity: 1 }}
-                                  exit={{ height: 0, opacity: 0 }}
-                                  transition={{ duration: 0.24, ease: EASE_OUT }}
+                          {(() => {
+                            const opens = Boolean(leaf.detail || (leaf.link && onOpenLink));
+                            return (
+                              <motion.div
+                                className={`w-full lg:w-72 rounded-xl border transition-colors ${opens ? "hover:border-[#3F3F46]" : ""} ${
+                                  leafOpen ? "bg-[#17171B]" : "bg-[#111114] border-[#27272A]"
+                                }`}
+                                style={{ minHeight: NODE_H, borderColor: leafOpen ? `${hue}99` : undefined }}
+                                {...nodeIn(at(leafGrow + 0.1))}
+                              >
+                                <button
+                                  type="button"
+                                  onClick={() => opens && setOpenLeaf(leafOpen ? null : key)}
+                                  aria-expanded={opens ? leafOpen : undefined}
+                                  className={`w-full text-left px-3 py-2.5 rounded-xl ${opens ? "cursor-pointer" : "cursor-default"}`}
                                 >
-                                  <span className="block mt-2 pt-2 border-t border-[#2E2E35] text-[13px] leading-relaxed text-[#D4D4D8]">
-                                    {leaf.detail}
+                                  <span className="flex items-start justify-between gap-2">
+                                    <span className="text-[13px] leading-5 text-[#E4E4E7]">{leaf.label}</span>
+                                    {opens && (
+                                      <ChevronRight
+                                        className={`w-3.5 h-3.5 mt-[3px] text-[#8B8B94] shrink-0 transition-transform duration-200 ${leafOpen ? "rotate-90" : ""}`}
+                                      />
+                                    )}
                                   </span>
-                                </motion.span>
-                              )}
-                            </AnimatePresence>
-                          </motion.button>
+                                </button>
+                                <AnimatePresence initial={false}>
+                                  {leafOpen && (
+                                    <motion.div
+                                      className="overflow-hidden"
+                                      initial={{ height: 0, opacity: 0 }}
+                                      animate={{ height: "auto", opacity: 1 }}
+                                      exit={{ height: 0, opacity: 0 }}
+                                      transition={{ duration: 0.24, ease: EASE_OUT }}
+                                    >
+                                      <div className="mx-3 mb-3 pt-2 border-t border-[#2E2E35]">
+                                        {leaf.detail && <p className="text-[13px] leading-relaxed text-[#D4D4D8]">{leaf.detail}</p>}
+                                        {leaf.link && onOpenLink && (
+                                          <button
+                                            type="button"
+                                            onClick={() => onOpenLink(leaf.link!)}
+                                            className="group mt-2 inline-flex items-center gap-1 text-[13px] font-medium text-[#F4F4F5] underline underline-offset-4 decoration-[#52525B] hover:decoration-[#F4F4F5] cursor-pointer"
+                                          >
+                                            {LINK_LABEL(leaf.link)}
+                                            <ChevronRight className="w-3.5 h-3.5 transition-transform duration-200 group-hover:translate-x-[2px]" aria-hidden="true" />
+                                          </button>
+                                        )}
+                                      </div>
+                                    </motion.div>
+                                  )}
+                                </AnimatePresence>
+                              </motion.div>
+                            );
+                          })()}
                         </li>
                       );
                     })}

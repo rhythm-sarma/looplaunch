@@ -25,7 +25,7 @@ import { buildResearchBrief, RESEARCH_RULES } from "./research-brief";
 
 type MarketRef = Pick<ResearchMarket, "country" | "city"> | undefined;
 
-const isIndia = (market: MarketRef) => /^india$/i.test(market?.country?.trim() || "");
+export const isIndia = (market: MarketRef) => /^india$/i.test(market?.country?.trim() || "");
 
 /**
  * Tells the model which market to write for, from the market the analysis researched.
@@ -302,6 +302,8 @@ export interface ConversationalPromptOptions {
   intentGuidance?: string;
   resolvedReference?: string;
   frameworkContext?: string;
+  /** What the founder is looking at when they ask: the analysis page tab (its plan, scripts or research) */
+  sectionContext?: string;
 }
 
 /**
@@ -327,6 +329,7 @@ export function buildConversationalAdvisorPrompt(options: ConversationalPromptOp
     intentGuidance,
     resolvedReference,
     frameworkContext,
+    sectionContext,
   } = options;
 
   // Format recent conversation history (last 8 messages)
@@ -362,6 +365,15 @@ ${researchText}
   // Reference note
   const referenceNote = resolvedReference
     ? `\n[Contextual Reference Note: The user's query refers to: ${resolvedReference}]\n`
+    : "";
+
+  // The tab the question comes from, and what it shows
+  const sectionBlock = sectionContext?.trim()
+    ? `═══ WHAT THE CLIENT IS LOOKING AT ═══
+${sectionContext.trim()}
+Answer about this first. Keep the answer consistent with it, and say so plainly when you suggest changing it.
+
+`
     : "";
 
   // Intent guidance
@@ -420,7 +432,7 @@ ${researchBrief}
 
 ${RESEARCH_RULES}
 
-═══ CURRENT CLIENT QUESTION ═══
+${sectionBlock}═══ CURRENT CLIENT QUESTION ═══
 "${question}"
 ${referenceNote}${intentNote}
 ═══ CONVERSATIONAL RULES ═══
@@ -448,6 +460,8 @@ ${referenceNote}${intentNote}
 4. **CONCISE & DIRECT BY DEFAULT**:
    - DO NOT generate a 500-word boilerplate consulting report.
    - Answer the actual question that was asked. A simple question deserves a crisp, 1-3 paragraph answer or focused bullets.
+   - A message that is only an acknowledgement ("ok", "thanks", "cool", "yes") gets one short sentence: never a new plan, scripts or lists.
+   - Don't end an answer by offering more work ("Want me to...?", "Shall I...?", "Would you like me to...?"). Put the next steps in followUpQuestions instead: they show as buttons the founder can tap.
    - Use natural transitions ("The catch is...", "That changes things.", "Here's why...", "The real reason is...").
    - Avoid generic intros like "Based on the available intelligence..." or "In conclusion...". Jump straight to the insight.
 
@@ -460,7 +474,8 @@ ${referenceNote}${intentNote}
    - No emoji.
 
 6. **SPRINT STRATEGY & 7-DAY PLAN RULE**:
-   - If the client requests a "7-Day Strategy" or "14-Day Strategy":
+   - Loop Launch plans 7 days at a time. It doesn't write 14-day, 30-day or longer strategies: if the client asks for one, say so in one line and offer to plan the next 7 days once these are done.
+   - If the client requests a "7-Day Strategy":
      - **CRITICAL: You MUST start with a "7 DAYS" section** formatted as a day-by-day breakdown (MON through SUN) with one actionable task per day. Each task should be a short, clear instruction (one line, no fluff). Format:
        \`\`\`
        ## 7 DAYS
@@ -476,11 +491,8 @@ ${referenceNote}${intentNote}
      - AFTER the 7-day breakdown, provide the full detailed strategy with explanations, hooks, formats, exact steps.
      - The strategy must be tailored to their core offer ("${onboardingInput?.coreOffer || "their product"}"), their audience (${onboardingInput?.audience?.join(", ") || "their buyers"}), their channels (${onboardingInput?.salesChannels?.join(", ") || "their platforms"}), and their 30-day goal ("${onboardingInput?.thirtyDayGoal || "growth"}").
      - Keep it highly practical (channels, hooks, formats, exact steps).
-     - **CRITICAL REQUIREMENT FOR SHORT VIDEOS**: If your strategy recommends or mentions creating ${india ? "" : "TikToks, "}Instagram Reels, YouTube Shorts, or short-form videos:
-       - You MUST explicitly conclude your response by asking:
-         "**Next step:** Want me to write the ready-to-record scripts for these ${shortVideos}? I'll include the first 3 seconds, the on-screen text, what to say and how to ask people to act."
-       - Ensure followUpQuestions includes "Generate scripts for the recommended ${shortVideos}".
-   - If the client asks to generate scripts for the ${shortVideos} (or replies 'yes' / requests video scripts):
+     - Don't end the strategy by offering to write video scripts: the founder gets those from the Content tab of their analysis.
+   - If the client explicitly asks for scripts for the ${shortVideos} by name (a bare "yes", "ok" or "sure" is not a request for scripts):
      - Generate complete short-form video scripts that make people stop and act, formatted with:
        • **Idea**: Why this grabs the people most likely to buy.
        • **Opening shot (0-3s)**: Exactly what happens on screen to stop the scroll.
