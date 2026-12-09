@@ -875,6 +875,8 @@ export function WaitlistFooter() {
             <a href="#faq" onClick={(e) => jumpTo(e, "faq")}>
               FAQ
             </a>
+            <Link href="/about">About us</Link>
+            <Link href="/blog">Blog</Link>
             <a href={`mailto:${email}`}>Contact</a>
             <Link href="/privacy">Privacy</Link>
             <Link href="/terms">Terms</Link>

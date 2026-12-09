@@ -63,11 +63,12 @@ export function WaitlistHero() {
         <span className="mb-6 rounded-full border border-white/15 bg-black/40 px-4 py-1.5 text-sm font-medium text-text-secondary backdrop-blur">
           Loop Launch
         </span>
-        {/* Scales down on the narrowest phones so "Your Virtual CMO is" stays on one line */}
+        {/* Two centered lines, like the lines below it; scales down on the narrowest phones so
+            "Your virtual CMO" stays on one line */}
         <h1 className="text-[clamp(1.75rem,9.2vw,2.25rem)] font-semibold leading-tight tracking-tight sm:text-6xl">
-          Your Virtual CMO is
+          LoopLaunch:
           <br />
-          almost here.
+          Your virtual CMO
         </h1>
         {/* One clause per line from sm up, so the lines stack evenly; phones balance the first two and
             keep the bold call to action on its own line */}
