@@ -5,7 +5,8 @@ import { LandingFooter } from "@/components/landing/LandingFooter";
 
 interface LegalPageProps {
   title: string;
-  updated: string;
+  /** Left out on pages that aren't legal text, such as About us. */
+  updated?: string;
   intro: ReactNode;
   children: ReactNode;
 }
@@ -27,7 +28,7 @@ export function LegalPage({ title, updated, intro, children }: LegalPageProps) {
 
       <main className="flex-1 mx-auto w-full max-w-3xl px-6 py-12">
         <h1 className="text-3xl font-semibold tracking-tight">{title}</h1>
-        <p className="mt-2 text-sm text-text-tertiary">Last updated {updated}</p>
+        {updated && <p className="mt-2 text-sm text-text-tertiary">Last updated {updated}</p>}
         <div className="mt-6 text-[15px] leading-relaxed text-text-secondary">{intro}</div>
         <div className="mt-10 space-y-9">{children}</div>
       </main>

@@ -40,6 +40,12 @@ export function LandingFooter({ inviteLogin = false }: LandingFooterProps) {
           <Link href="/#strategy-output" className={LINK}>
             Strategy
           </Link>
+          <Link href="/about" className={LINK}>
+            About us
+          </Link>
+          <Link href="/blog" className={LINK}>
+            Blog
+          </Link>
           <a href={`mailto:${siteConfig.links.contact}`} className={LINK}>
             Contact
           </a>
