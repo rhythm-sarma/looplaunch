@@ -549,6 +549,55 @@ export interface StrategyPlan {
   source: "ai" | "parsed";
 }
 
+/** The caption to post with a script (src/lib/intelligence/plan.ts cleanCaption checks it). */
+export interface ScriptCaption {
+  /** What shows before Instagram's "... more" cut: 125 characters at most */
+  firstLine: string;
+  /** Short paragraphs, a blank line between each; where the search phrases go */
+  body: string;
+  /** The one thing to do: comment a word, save it, or DM */
+  ask: string;
+  /** Up to five, each starting with # */
+  hashtags: string[];
+  /** The phrases people search that the caption uses as words */
+  searchTerms: string[];
+}
+
+/** Another way to open a script, from the hook lab. */
+export interface HookOption {
+  /** The hook formula it follows, e.g. "Stop doing X. Do Y instead." */
+  formula: string;
+  /** The first words said */
+  hook: string;
+  /** The words on screen in the first second */
+  onScreenText: string;
+  /** Why it suits this business */
+  why: string;
+}
+
+/** One of the 12 parts of an Instagram profile, scored. */
+export interface ProfileScorePart {
+  id: string;
+  name: string;
+  max: number;
+  /** null when the screenshot or text didn't show this part */
+  score: number | null;
+  note: string;
+}
+
+/** An Instagram profile scored out of 100, with rewrites for the parts that lose points. */
+export interface ProfileScore {
+  /** Out of 100, from the parts that could be checked */
+  total: number;
+  /** The points the checked parts are worth (100 when every part could be seen) */
+  checkedMax: number;
+  parts: ProfileScorePart[];
+  /** The three changes worth the most points */
+  fixes: string[];
+  rewrites: { nameField?: string; bio?: string; highlights?: string[]; pinned?: string[] };
+  scoredAt: string;
+}
+
 /** A ready-to-film short video for the Content tab. */
 export interface VideoScript {
   id: string;
@@ -567,6 +616,10 @@ export interface VideoScript {
   cta: string;
   /** The plan day it belongs to (1 = Monday), when it belongs to one */
   day?: number;
+  /** The caption to post it with */
+  caption?: ScriptCaption;
+  /** Other openings from the hook lab, once asked for */
+  hookOptions?: HookOption[];
 }
 
 export interface ChatMessage {
@@ -588,6 +641,8 @@ export interface ChatMessage {
   scripts?: VideoScript[];
   /** On a strategy answer: the days ticked off (0 = Monday) */
   doneDays?: number[];
+  /** On a strategy answer: the founder's Instagram profile, scored */
+  profileScore?: ProfileScore;
 }
 
 export interface IntelligenceSession {

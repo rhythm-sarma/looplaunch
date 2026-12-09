@@ -13,6 +13,7 @@
 
 import { MIN_PLAN_STEPS, planDayLines } from "@/lib/plan-email/plan";
 import { stripDashes } from "./humanize";
+import { cleanCaption } from "./instagram";
 import type { MindMapBranch, MindMapData, MindMapLeaf } from "./mind-map";
 import type { AnalysisSection, ChatMessage, PlanDay, StrategyPlan, VideoScript } from "./types";
 
@@ -445,6 +446,7 @@ export function cleanScripts(raw: unknown, dayCount: number): VideoScript[] {
       onScreenText: oneLine(s.onScreenText, 120),
       cta: oneLine(s.cta, 160),
       day,
+      caption: cleanCaption(s.caption),
     });
     if (scripts.length === 6) break;
   }

@@ -430,6 +430,47 @@ function IntelligencePageContent() {
     setMessages((prev) => prev.map((m) => (m.id === messageId ? { ...m, scripts: data.scripts as VideoScript[] } : m)));
   };
 
+  // ─── The Content tab's Instagram tools: captions, the hook lab, the profile score ───
+  const askPlan = async (method: "POST" | "PATCH", body: Record<string, unknown>) => {
+    const res = await fetch("/api/intelligence/plan", {
+      method,
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ sessionId, ...body }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || "Please try again in a moment.");
+    return data;
+  };
+  const setScripts = (messageId: string, scripts: VideoScript[]) =>
+    setMessages((prev) => prev.map((m) => (m.id === messageId ? { ...m, scripts } : m)));
+  const writeCaptions = async (messageId: string) => {
+    const data = await askPlan("POST", { messageId, part: "captions" });
+    if (Array.isArray(data.scripts)) setScripts(messageId, data.scripts);
+  };
+  const loadHooks = async (messageId: string, scriptId: string) => {
+    const data = await askPlan("POST", { messageId, part: "hooks", scriptId });
+    setMessages((prev) =>
+      prev.map((m) =>
+        m.id === messageId ? { ...m, scripts: m.scripts?.map((s) => (s.id === scriptId ? { ...s, hookOptions: data.hookOptions } : s)) } : m
+      )
+    );
+  };
+  const chooseHook = async (messageId: string, scriptId: string, index: number) => {
+    const data = await askPlan("PATCH", { messageId, useHook: { scriptId, index } });
+    if (Array.isArray(data.scripts)) setScripts(messageId, data.scripts);
+  };
+  const scoreProfile = async (messageId: string, text: string, images: Blob[]) => {
+    const form = new FormData();
+    form.append("sessionId", sessionId ?? "");
+    form.append("messageId", messageId);
+    form.append("text", text);
+    images.forEach((img, i) => form.append("images", img, img instanceof File ? img.name : `screenshot-${i + 1}.jpg`));
+    const res = await fetch("/api/intelligence/profile", { method: "POST", body: form });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.profileScore) throw new Error(data.error || "Please try again in a moment.");
+    setMessages((prev) => prev.map((m) => (m.id === messageId ? { ...m, profileScore: data.profileScore } : m)));
+  };
+
   // ─── Ticking a day off (saved, so it's there on any device) ───
   const toggleDay = async (messageId: string, day: number, done: boolean) => {
     const before = messagesRef.current.find((m) => m.id === messageId)?.doneDays ?? [];
@@ -913,6 +954,10 @@ function IntelligencePageContent() {
                       onAskAbout={askAbout}
                       onOpenTool={setContentTool}
                       onOpenDay={openDay}
+                      onWriteCaptions={() => writeCaptions(selected.message.id)}
+                      onLoadHooks={(scriptId) => loadHooks(selected.message.id, scriptId)}
+                      onUseHook={(scriptId, index) => chooseHook(selected.message.id, scriptId, index)}
+                      onScoreProfile={(text, images) => scoreProfile(selected.message.id, text, images)}
                     >
                       {thread("content", scripts.length === 0)}
                     </ContentTab>
