@@ -1,0 +1,491 @@
+"use client";
+
+import { useEffect, useMemo, useRef, useState } from "react";
+import { AnimatePresence, motion } from "motion/react";
+import { ChevronDown, Copy, ImagePlus, RotateCcw, Sparkles, X } from "lucide-react";
+import { PROFILE_PARTS, VISIBLE_CHARS, captionText } from "@/lib/intelligence/instagram";
+import type { HookOption, ProfileScore, ScriptCaption } from "@/lib/intelligence/types";
+import LatticeLoader from "@/components/reactbits/LatticeLoader";
+import { MiniTick } from "@/components/ui/MiniTick";
+import { PRIMARY_INLINE, SECONDARY_INLINE } from "@/components/ui/fields";
+import { toast } from "@/lib/toast";
+import { EASE_OUT } from "./tabs";
+
+const PURPLE = "#8B5CF6"; // taste-skill-ignore: the brand purple, on data marks only
+const label = "text-[13px] text-[#8B8B94]";
+
+async function copyText(text: string, what: string) {
+  try {
+    await navigator.clipboard.writeText(text);
+    toast(`${what} copied`, { description: "Paste it straight into Instagram." });
+    return true;
+  } catch {
+    toast("Couldn't copy", { description: "Your browser blocked the clipboard. Select the text and copy it instead.", tone: "error" });
+    return false;
+  }
+}
+
+// ─── The hook lab ───
+
+/** Other ways to open a script, inside its "First 3 seconds" box. */
+export function HookLab({
+  options,
+  onLoad,
+  onUse,
+}: {
+  options?: HookOption[];
+  /** Writes the options (once) */
+  onLoad: () => Promise<unknown>;
+  onUse: (index: number) => Promise<unknown>;
+}) {
+  const [open, setOpen] = useState(false);
+  const [state, setState] = useState<"idle" | "loading" | "error">("idle");
+  const [using, setUsing] = useState<number | null>(null);
+
+  const toggle = async () => {
+    const next = !open;
+    setOpen(next);
+    if (next && !options?.length && state !== "loading") {
+      setState("loading");
+      try {
+        await onLoad();
+        setState("idle");
+      } catch {
+        setState("error");
+      }
+    }
+  };
+
+  const use = async (i: number) => {
+    setUsing(i);
+    try {
+      await onUse(i);
+      toast("Hook swapped", { description: "The old opening is in the list if you want it back." });
+    } catch {
+      toast("Couldn't swap the hook", { description: "Please try again.", tone: "error" });
+    } finally {
+      setUsing(null);
+    }
+  };
+
+  return (
+    <div className="mt-3">
+      <button
+        type="button"
+        onClick={toggle}
+        aria-expanded={open}
+        className="group inline-flex items-center gap-1.5 h-8 -ml-1 px-1 text-[13px] font-medium text-[#D4D4D8] hover:text-[#F4F4F5] cursor-pointer"
+      >
+        <Sparkles className="w-3.5 h-3.5 text-[#8B8B94] group-hover:text-[#C4B5FD] transition-colors" aria-hidden="true" />
+        {open ? "Hide other hooks" : options?.length ? "See other hooks" : "Try other hooks"}
+        <ChevronDown className={`w-3.5 h-3.5 text-[#8B8B94] transition-transform duration-200 ${open ? "rotate-180" : ""}`} aria-hidden="true" />
+      </button>
+      <AnimatePresence initial={false}>
+        {open && (
+          <motion.div
+            initial={{ height: 0, opacity: 0 }}
+            animate={{ height: "auto", opacity: 1 }}
+            exit={{ height: 0, opacity: 0 }}
+            transition={{ duration: 0.28, ease: EASE_OUT }}
+            className="overflow-hidden"
+          >
+            <div className="pt-2 space-y-2">
+              {state === "loading" && !options?.length && (
+                <div className="py-2 text-[#B4B4BC]">
+                  <LatticeLoader label="Loopy is writing 5 new hooks" pattern="orbit" fontSize={13} />
+                </div>
+              )}
+              {state === "error" && !options?.length && (
+                <p className="text-[13px] text-[#B4B4BC]">
+                  Couldn&apos;t write new hooks just now.{" "}
+                  <button type="button" onClick={() => { setOpen(false); setState("idle"); }} className="text-[#F4F4F5] underline underline-offset-4 cursor-pointer">
+                    Try again
+                  </button>
+                </p>
+              )}
+              {options?.map((o, i) => (
+                <motion.div
+                  key={`${o.hook}-${i}`}
+                  initial={{ opacity: 0, y: 8 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  transition={{ duration: 0.3, ease: EASE_OUT, delay: i * 0.05 }}
+                  className="rounded-[12px] bg-[#111114] p-3.5"
+                >
+                  <p className="text-[12px] text-[#8B8B94]">{o.formula}</p>
+                  <p className="mt-1 text-[15px] leading-snug font-medium text-[#F4F4F5]">{o.hook}</p>
+                  {o.onScreenText && (
+                    <p className="mt-2 inline-block rounded-md bg-[#F4F4F5] px-2 py-0.5 text-[13px] font-semibold text-[#09090B]">{o.onScreenText}</p>
+                  )}
+                  {o.why && <p className="mt-2 text-[13px] leading-relaxed text-[#B4B4BC]">{o.why}</p>}
+                  <button
+                    type="button"
+                    onClick={() => use(i)}
+                    disabled={using !== null}
+                    className={`${SECONDARY_INLINE} h-8 mt-3 text-[13px] disabled:opacity-60`}
+                  >
+                    {using === i ? <span className="w-3.5 h-3.5 border-2 border-[#B4B4BC] border-t-transparent rounded-full animate-spin" aria-hidden="true" /> : null}
+                    Use this hook
+                  </button>
+                </motion.div>
+              ))}
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </div>
+  );
+}
+
+// ─── The caption ───
+
+/** A script's caption, set the way the feed shows it: the first line, then "… more". */
+export function CaptionBlock({ caption }: { caption: ScriptCaption }) {
+  const [open, setOpen] = useState(false);
+  const [copied, setCopied] = useState(false);
+  const copy = async () => {
+    if (await copyText(captionText(caption), "Caption")) {
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1800);
+    }
+  };
+
+  return (
+    <div className="mt-4">
+      <p className={label}>Caption</p>
+      <div className="mt-1.5 rounded-[14px] bg-[#17171B] p-4">
+        <p className="text-[15px] leading-relaxed text-[#F4F4F5]">
+          {caption.firstLine}
+          {!open && <span className="text-[#8B8B94]"> … more</span>}
+        </p>
+        <AnimatePresence initial={false}>
+          {open && (
+            <motion.div
+              initial={{ height: 0, opacity: 0 }}
+              animate={{ height: "auto", opacity: 1 }}
+              exit={{ height: 0, opacity: 0 }}
+              transition={{ duration: 0.26, ease: EASE_OUT }}
+              className="overflow-hidden"
+            >
+              <div className="pt-3 space-y-3 text-[14px] leading-relaxed text-[#D4D4D8]">
+                {caption.body.split(/\n{2,}/).map((p, i) => (
+                  <p key={i}>{p}</p>
+                ))}
+                {caption.ask && <p className="font-medium text-[#F4F4F5]">{caption.ask}</p>}
+                {caption.hashtags.length > 0 && <p className="text-[#C4B5FD]">{caption.hashtags.join(" ")}</p>}
+              </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
+          <span className="text-[12px] text-[#8B8B94] tabular-nums">
+            {caption.firstLine.length} of {VISIBLE_CHARS} characters before &ldquo;… more&rdquo;
+          </span>
+          <span className="flex flex-wrap items-center gap-1">
+            <button
+              type="button"
+              onClick={() => setOpen((o) => !o)}
+              aria-expanded={open}
+              className="h-8 px-2.5 whitespace-nowrap text-[13px] font-medium text-[#B4B4BC] hover:text-[#F4F4F5] cursor-pointer"
+            >
+              {open ? "Show less" : "Show the full caption"}
+            </button>
+            <button type="button" onClick={copy} className={`${SECONDARY_INLINE} h-8 whitespace-nowrap text-[13px]`}>
+              {copied ? <MiniTick size={14} /> : <Copy className="w-3.5 h-3.5 text-[#B4B4BC]" aria-hidden="true" />}
+              {copied ? "Copied" : "Copy caption"}
+            </button>
+          </span>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ─── The profile score ───
+
+/** Screenshots are shrunk in the browser before they're sent: quicker, and they cost less to read. */
+async function shrink(file: File): Promise<Blob> {
+  try {
+    const bitmap = await createImageBitmap(file);
+    const scale = Math.min(1, 1600 / Math.max(bitmap.width, bitmap.height));
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.round(bitmap.width * scale);
+    canvas.height = Math.round(bitmap.height * scale);
+    canvas.getContext("2d")?.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+    bitmap.close();
+    const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.85));
+    return blob ?? file;
+  } catch {
+    return file; // HEIC in a browser that can't draw it: send it as it is
+  }
+}
+
+export function ProfileScoreCard({
+  score,
+  onScore,
+}: {
+  score?: ProfileScore;
+  onScore: (text: string, images: Blob[]) => Promise<unknown>;
+}) {
+  const [editing, setEditing] = useState(!score);
+  const [files, setFiles] = useState<File[]>([]);
+  const [text, setText] = useState("");
+  const [state, setState] = useState<"idle" | "loading">("idle");
+  const input = useRef<HTMLInputElement>(null);
+
+  // Thumbnails of the chosen screenshots, released when they change
+  const previews = useMemo(() => files.map((f) => URL.createObjectURL(f)), [files]);
+  useEffect(() => () => previews.forEach((u) => URL.revokeObjectURL(u)), [previews]);
+
+  const add = (list: FileList | null) => {
+    const picked = Array.from(list ?? []).filter((f) => f.type.startsWith("image/") || /\.(heic|heif)$/i.test(f.name));
+    setFiles((prev) => [...prev, ...picked].slice(0, 2));
+  };
+
+  const submit = async () => {
+    if (!files.length && text.trim().length < 10) {
+      toast("Add your profile first", { description: "A screenshot of the top of your profile works best, or paste your name and bio.", tone: "error" });
+      return;
+    }
+    setState("loading");
+    try {
+      await onScore(text.trim(), await Promise.all(files.map(shrink)));
+      setEditing(false);
+      setFiles([]);
+      setText("");
+    } catch (err) {
+      toast("Couldn't score the profile", { description: err instanceof Error ? err.message : "Please try again.", tone: "error" });
+    } finally {
+      setState("idle");
+    }
+  };
+
+  const showResult = score && !editing;
+  const unseen = score?.parts.filter((p) => p.score === null) ?? [];
+
+  return (
+    <section aria-labelledby="profile-title" className="rounded-[20px] bg-[#111114] p-5 sm:p-6 mt-4">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="min-w-0">
+          <h2 id="profile-title" className="text-[16px] font-semibold text-[#F4F4F5]">
+            Your Instagram profile
+          </h2>
+          <p className="mt-0.5 text-[14px] text-[#B4B4BC] max-w-[60ch]">
+            Someone who finds one of your Reels decides in about three seconds whether to follow. Loopy scores your profile the way
+            they see it, out of 100, and rewrites the parts that lose points.
+          </p>
+        </div>
+        {showResult && (
+          <button type="button" onClick={() => setEditing(true)} className={`${SECONDARY_INLINE} h-9`}>
+            <RotateCcw className="w-4 h-4 text-[#B4B4BC]" aria-hidden="true" />
+            Score it again
+          </button>
+        )}
+      </div>
+
+      {showResult ? (
+        <div className="mt-5 grid gap-6 @4xl:grid-cols-[minmax(0,5fr)_minmax(0,7fr)] items-start">
+          {/* The score and what to fix stay in view beside the 12 parts */}
+          <div className="@4xl:sticky @4xl:top-[124px]">
+            <p className="flex items-baseline gap-1">
+              <span className="text-[40px] leading-none font-semibold tracking-[-0.03em] text-[#F4F4F5] tabular-nums">{score.total}</span>
+              <span className="text-[16px] text-[#8B8B94]">/100</span>
+            </p>
+            <p className="mt-2 text-[13px] text-[#8B8B94]">
+              {unseen.length
+                ? `From ${12 - unseen.length} of 12 parts. ${unseen.map((p) => p.name).join(", ")} ${unseen.length === 1 ? "wasn't" : "weren't"} visible.`
+                : "From all 12 parts."}
+            </p>
+            {score.fixes.length > 0 && (
+              <>
+                <h3 className="mt-5 text-[14px] font-semibold text-[#F4F4F5]">Fix these first</h3>
+                <ol className="mt-2 space-y-2">
+                  {score.fixes.map((f, i) => (
+                    <li key={f} className="flex gap-2.5 text-[14px] leading-relaxed text-[#D4D4D8]">
+                      <span className="w-4 shrink-0 text-right text-[13px] font-medium text-[#8B8B94] tabular-nums">{i + 1}.</span>
+                      <span className="min-w-0">{f}</span>
+                    </li>
+                  ))}
+                </ol>
+              </>
+            )}
+          </div>
+          <ul className="space-y-0">
+            {score.parts.map((p, i) => (
+              <li key={p.id} className="py-2.5 border-t border-[#1C1C21] first:border-t-0 first:pt-0">
+                <div className="flex items-baseline justify-between gap-3">
+                  <span className="text-[14px] font-medium text-[#F4F4F5]">{p.name}</span>
+                  <span className="text-[13px] tabular-nums text-[#B4B4BC]">{p.score === null ? <span className="text-[#8B8B94]">Not visible</span> : `${p.score} / ${p.max}`}</span>
+                </div>
+                <div className="mt-1.5 h-1 rounded-full bg-[#1C1C21] overflow-hidden" aria-hidden="true">
+                  <motion.div
+                    className="h-full rounded-full origin-left"
+                    style={{ background: p.score === null ? "transparent" : PURPLE }}
+                    initial={{ scaleX: 0 }}
+                    animate={{ scaleX: p.score === null ? 0 : p.score / p.max }}
+                    transition={{ duration: 0.6, ease: EASE_OUT, delay: 0.1 + i * 0.04 }}
+                  />
+                </div>
+                {p.note && <p className="mt-1.5 text-[13px] leading-relaxed text-[#8B8B94]">{p.note}</p>}
+              </li>
+            ))}
+          </ul>
+          {(score.rewrites.nameField || score.rewrites.bio || score.rewrites.highlights || score.rewrites.pinned) && (
+            <div className="@4xl:col-span-2 rounded-[16px] bg-[#17171B] p-4 sm:p-5">
+              <h3 className="text-[14px] font-semibold text-[#F4F4F5]">Loopy&apos;s rewrites</h3>
+              <dl className="mt-3 grid gap-4 @3xl:grid-cols-2">
+                {score.rewrites.nameField && <Rewrite term="Name field" text={score.rewrites.nameField} />}
+                {score.rewrites.bio && <Rewrite term="Bio" text={score.rewrites.bio} />}
+                {score.rewrites.highlights && (
+                  <div>
+                    <dt className={label}>Highlights</dt>
+                    <dd className="mt-1.5 flex flex-wrap gap-1.5">
+                      {score.rewrites.highlights.map((h) => (
+                        <span key={h} className="inline-flex items-center h-7 px-3 rounded-full bg-[#1F1F24] text-[13px] text-[#E4E4E7]">
+                          {h}
+                        </span>
+                      ))}
+                    </dd>
+                  </div>
+                )}
+                {score.rewrites.pinned && (
+                  <div>
+                    <dt className={label}>Posts to pin</dt>
+                    <dd className="mt-1.5">
+                      <ol className="space-y-1.5">
+                        {score.rewrites.pinned.map((p, i) => (
+                          <li key={p} className="flex gap-2.5 text-[14px] leading-relaxed text-[#D4D4D8]">
+                            <span className="w-4 shrink-0 text-right text-[13px] font-medium text-[#8B8B94] tabular-nums">{i + 1}.</span>
+                            <span className="min-w-0">{p}</span>
+                          </li>
+                        ))}
+                      </ol>
+                    </dd>
+                  </div>
+                )}
+              </dl>
+            </div>
+          )}
+        </div>
+      ) : (
+        <div className="mt-5 grid gap-6 @4xl:grid-cols-[minmax(0,7fr)_minmax(0,5fr)]">
+          <div>
+            <input
+              ref={input}
+              type="file"
+              accept="image/png,image/jpeg,image/webp,image/heic,image/heif"
+              multiple
+              className="sr-only"
+              onChange={(e) => {
+                add(e.target.files);
+                e.target.value = "";
+              }}
+            />
+            <div
+              onDragOver={(e) => e.preventDefault()}
+              onDrop={(e) => {
+                e.preventDefault();
+                add(e.dataTransfer.files);
+              }}
+              className="rounded-[16px] border border-dashed border-[#2E2E35] p-4"
+            >
+              {previews.length > 0 ? (
+                <div className="flex flex-wrap gap-3">
+                  {previews.map((src, i) => (
+                    <div key={src} className="relative">
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img src={src} alt={`Screenshot ${i + 1}`} className="h-28 w-auto rounded-lg object-cover" />
+                      <button
+                        type="button"
+                        onClick={() => setFiles((prev) => prev.filter((_, j) => j !== i))}
+                        aria-label={`Remove screenshot ${i + 1}`}
+                        className="absolute -top-2 -right-2 w-6 h-6 rounded-full bg-[#27272A] text-[#F4F4F5] flex items-center justify-center hover:bg-[#3F3F46] cursor-pointer"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  ))}
+                  {files.length < 2 && (
+                    <button
+                      type="button"
+                      onClick={() => input.current?.click()}
+                      className="h-28 w-20 rounded-lg bg-[#17171B] hover:bg-[#1F1F24] text-[#8B8B94] flex items-center justify-center cursor-pointer"
+                      aria-label="Add another screenshot"
+                    >
+                      <ImagePlus className="w-5 h-5" />
+                    </button>
+                  )}
+                </div>
+              ) : (
+                <button type="button" onClick={() => input.current?.click()} className="w-full flex flex-col items-center gap-1.5 py-5 text-center cursor-pointer group">
+                  <ImagePlus className="w-5 h-5 text-[#8B8B94] group-hover:text-[#D4D4D8] transition-colors" aria-hidden="true" />
+                  <span className="text-[14px] font-medium text-[#F4F4F5]">Add screenshots of your profile</span>
+                  <span className="text-[13px] text-[#8B8B94]">The top of your profile, and your grid if you like. Up to 2.</span>
+                </button>
+              )}
+            </div>
+            <label htmlFor="profile-text" className="block mt-4 text-[13px] text-[#8B8B94]">
+              Or paste your handle, name, bio and link
+            </label>
+            <textarea
+              id="profile-text"
+              value={text}
+              onChange={(e) => setText(e.target.value)}
+              rows={3}
+              maxLength={2000}
+              placeholder="@yourhandle, your name, your bio and the link in it"
+              className="mt-1.5 w-full rounded-[12px] bg-[#1C1C21] border border-[#2E2E35] hover:border-[#3F3F48] focus:border-[#8B5CF6] px-3.5 py-2.5 text-[14px] pointer-coarse:text-[16px] text-[#F4F4F5] placeholder:text-[#8B8B94] outline-none resize-y transition-colors"
+            />
+            <div className="mt-4 flex flex-wrap items-center gap-3">
+              <button type="button" onClick={submit} disabled={state === "loading"} className={`${PRIMARY_INLINE} h-10 disabled:cursor-progress`}>
+                {state === "loading" && <span className="w-4 h-4 border-2 border-[#09090B] border-t-transparent rounded-full animate-spin" aria-hidden="true" />}
+                {state === "loading" ? "Scoring your profile…" : "Score my profile"}
+              </button>
+              {score && (
+                <button type="button" onClick={() => setEditing(false)} className="h-10 px-3 text-[14px] font-medium text-[#B4B4BC] hover:text-[#F4F4F5] cursor-pointer">
+                  Back to the last score
+                </button>
+              )}
+            </div>
+            <p className="mt-2 text-[12px] text-[#8B8B94]">Screenshots are only read to score your profile. They aren&apos;t saved.</p>
+          </div>
+          <div className="rounded-[16px] bg-[#17171B] px-5 py-3">
+            <h3 className="py-1 text-[13px] text-[#8B8B94]">What Loopy checks, out of 100</h3>
+            <ul>
+              {PROFILE_PARTS.map((p) => (
+                <li key={p.id} className="flex items-baseline justify-between gap-3 py-1.5 border-t border-[#232329] first:border-t-0">
+                  <span className="text-[14px] text-[#E4E4E7]">{p.name}</span>
+                  <span className="text-[13px] tabular-nums text-[#8B8B94]">{p.max}</span>
+                </li>
+              ))}
+            </ul>
+          </div>
+        </div>
+      )}
+    </section>
+  );
+}
+
+function Rewrite({ term, text }: { term: string; text: string }) {
+  const [copied, setCopied] = useState(false);
+  return (
+    <div>
+      <dt className={label}>{term}</dt>
+      <dd className="mt-1 flex items-start justify-between gap-3">
+        <span className="text-[14px] leading-relaxed text-[#F4F4F5] whitespace-pre-line">{text}</span>
+        <button
+          type="button"
+          onClick={async () => {
+            if (await copyText(text, term)) {
+              setCopied(true);
+              window.setTimeout(() => setCopied(false), 1800);
+            }
+          }}
+          aria-label={`Copy the ${term.toLowerCase()}`}
+          className="shrink-0 w-8 h-8 rounded-full flex items-center justify-center text-[#8B8B94] hover:text-[#F4F4F5] hover:bg-[#1F1F24] transition cursor-pointer"
+        >
+          {copied ? <MiniTick size={15} /> : <Copy className="w-3.5 h-3.5" aria-hidden="true" />}
+        </button>
+      </dd>
+    </div>
+  );
+}

@@ -10,6 +10,7 @@ import { MiniTick } from "@/components/ui/MiniTick";
 import { SECONDARY_INLINE } from "@/components/ui/fields";
 import { toast } from "@/lib/toast";
 import { EASE_OUT, rise } from "./tabs";
+import { CaptionBlock, HookLab, ProfileScoreCard } from "./InstagramTools";
 
 const PURPLE = "#8B5CF6"; // taste-skill-ignore: the brand purple, kept on purpose (data marks only)
 const card = "rounded-[20px] bg-[#111114]";
@@ -30,6 +31,12 @@ interface ContentTabProps {
   onAskAbout: (prompt: string) => void;
   onOpenTool: (tool: ContentTool) => void;
   onOpenDay: (day: number) => void;
+  /** Captions for scripts written before captions came with them (one call for all) */
+  onWriteCaptions: () => Promise<unknown>;
+  /** The hook lab for one script (one call, then saved) */
+  onLoadHooks: (scriptId: string) => Promise<unknown>;
+  onUseHook: (scriptId: string, index: number) => Promise<unknown>;
+  onScoreProfile: (text: string, images: Blob[]) => Promise<unknown>;
   /** The tab's own questions, under the scripts */
   children: ReactNode;
 }
@@ -42,7 +49,20 @@ const VIDEO_DAY = /\b(reels?|shorts?|videos?|film|filming|tiktoks?|vlog)\b/i;
  * to ask (one AI call), then they sit here as cards: the hook for the first 3 seconds, what to
  * say, what to film, the words on screen and where viewers go next.
  */
-export function ContentTab({ strategy, plan, onWriteScripts, focus, onAskAbout, onOpenTool, onOpenDay, children }: ContentTabProps) {
+export function ContentTab({
+  strategy,
+  plan,
+  onWriteScripts,
+  focus,
+  onAskAbout,
+  onOpenTool,
+  onOpenDay,
+  onWriteCaptions,
+  onLoadHooks,
+  onUseHook,
+  onScoreProfile,
+  children,
+}: ContentTabProps) {
   const scripts = strategy.message.scripts ?? [];
   // The slider keeps its "done" moment before the cards take its place.
   const [sliding, setSliding] = useState(false);
@@ -53,8 +73,19 @@ export function ContentTab({ strategy, plan, onWriteScripts, focus, onAskAbout, 
       {showSlide ? (
         <WriteScripts plan={plan} label={strategy.label} onStart={() => setSliding(true)} onWrite={onWriteScripts} onSettled={() => setSliding(false)} />
       ) : (
-        <Scripts scripts={scripts} plan={plan} focus={focus} onAskAbout={onAskAbout} onOpenDay={onOpenDay} />
+        <Scripts
+          scripts={scripts}
+          plan={plan}
+          focus={focus}
+          onAskAbout={onAskAbout}
+          onOpenDay={onOpenDay}
+          onWriteCaptions={onWriteCaptions}
+          onLoadHooks={onLoadHooks}
+          onUseHook={onUseHook}
+        />
       )}
+
+      <ProfileScoreCard score={strategy.message.profileScore} onScore={onScoreProfile} />
 
       <motion.section {...rise(2)} aria-labelledby="tools-title" className={`${card} mt-4 p-5 sm:p-6`}>
         <h2 id="tools-title" className="text-[16px] font-semibold text-[#F4F4F5]">
@@ -202,12 +233,18 @@ function Scripts({
   focus,
   onAskAbout,
   onOpenDay,
+  onWriteCaptions,
+  onLoadHooks,
+  onUseHook,
 }: {
   scripts: VideoScript[];
   plan: StrategyPlan;
   focus: ContentFocus | null;
   onAskAbout: (prompt: string) => void;
   onOpenDay: (day: number) => void;
+  onWriteCaptions: () => Promise<unknown>;
+  onLoadHooks: (scriptId: string) => Promise<unknown>;
+  onUseHook: (scriptId: string, index: number) => Promise<unknown>;
 }) {
   const formats = [...new Set(scripts.map((s) => s.format))];
   const [filter, setFilter] = useState<string>("All");
@@ -233,6 +270,17 @@ function Scripts({
   }, [focus]);
 
   const shown = filter === "All" ? scripts : scripts.filter((s) => s.format === filter);
+  const [captionsState, setCaptionsState] = useState<"idle" | "loading" | "error">("idle");
+  const missingCaptions = scripts.filter((s) => !s.caption).length;
+  const writeCaptions = async () => {
+    setCaptionsState("loading");
+    try {
+      await onWriteCaptions();
+      setCaptionsState("idle");
+    } catch {
+      setCaptionsState("error");
+    }
+  };
   // "Tuesday", or "Tuesday, video 1 of 2" when the plan puts two videos on one day
   const dayLabels = scriptDayLabels(scripts, plan);
 
@@ -281,7 +329,25 @@ function Scripts({
         )}
       </div>
 
-      <motion.div layout className="mt-4 grid gap-4 @3xl:grid-cols-2 items-stretch">
+      {/* Scripts written before captions came with them get theirs in one go */}
+      {missingCaptions > 0 && (
+        <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-[16px] bg-[#111114] px-4 py-3">
+          <p className="text-[14px] text-[#B4B4BC]">
+            {captionsState === "error"
+              ? "Couldn't write the captions just now."
+              : missingCaptions === scripts.length
+                ? "These scripts were written before captions came with them."
+                : `${missingCaptions} of these scripts ${missingCaptions === 1 ? "has" : "have"} no caption yet.`}
+          </p>
+          <button type="button" onClick={writeCaptions} disabled={captionsState === "loading"} className={`${SECONDARY_INLINE} h-9 disabled:cursor-progress`}>
+            {captionsState === "loading" && <span className="w-4 h-4 border-2 border-[#B4B4BC] border-t-transparent rounded-full animate-spin" aria-hidden="true" />}
+            {captionsState === "loading" ? "Writing the captions…" : captionsState === "error" ? "Try again" : "Write the captions"}
+          </button>
+        </div>
+      )}
+
+      {/* Cards keep their own height: opening a caption or the hook lab in one doesn't stretch its neighbour */}
+      <motion.div layout className="mt-4 grid gap-4 @3xl:grid-cols-2 items-start">
         <AnimatePresence mode="popLayout" initial={true}>
           {shown.map((s, i) => (
             <motion.article
@@ -316,6 +382,7 @@ function Scripts({
                 <p className={label}>First 3 seconds</p>
                 <p className="mt-1 text-[16px] leading-snug font-medium text-[#F4F4F5]">{s.hook}</p>
                 {s.openingShot && <p className="mt-1.5 text-[14px] leading-relaxed text-[#B4B4BC]">{s.openingShot}</p>}
+                <HookLab options={s.hookOptions} onLoad={() => onLoadHooks(s.id)} onUse={(i) => onUseHook(s.id, i)} />
               </div>
 
               <div className="mt-4">
@@ -348,6 +415,8 @@ function Scripts({
                   <p className="mt-1.5 inline-block rounded-lg bg-[#F4F4F5] px-2.5 py-1 text-[15px] font-semibold text-[#09090B]">{s.onScreenText}</p>
                 </div>
               )}
+
+              {s.caption && <CaptionBlock caption={s.caption} />}
 
               <div className="mt-auto pt-5">
                 <div className="pt-4 border-t border-[#1C1C21]">

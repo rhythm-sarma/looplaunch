@@ -30,6 +30,7 @@ import {
 import type { QueryAnalysis } from "./query-classifier";
 import { buildResearchBrief } from "./research-brief";
 import { stripDashes } from "../intelligence/humanize";
+import { CAPTION_RULES, HOOK_FORMULAS, PROFILE_PARTS } from "../intelligence/instagram";
 import { modelWithFallback } from "./model-fallback";
 
 // ──────────────────────────────────────────────
@@ -779,7 +780,7 @@ export interface VideoScriptsInput {
  * (cleanScripts checks it); throws if the model is unavailable.
  */
 export async function writeVideoScripts(input: VideoScriptsInput): Promise<unknown> {
-  const model = getJsonModel(7000, 0.6);
+  const model = getJsonModel(9000, 0.6);
   if (!model) throw new Error("GEMINI_API_KEY not configured");
 
   const india = isIndia(input.market);
@@ -809,13 +810,142 @@ Write 4 to 6 scripts. Cover the videos the strategy and its days call for first,
 - "onScreenText": the words on screen for people watching with the sound off, under 8 words.
 - "cta": how to get viewers from the video to buying or messaging, one sentence that names a real place from the strategy or the business details (a link in bio, DMs, WhatsApp, the website).
 - "day": the number of the plan day to post it on (1 for the first day), or 0 if it doesn't fit a day. Give every script its own day: when the plan films two videos on one day, post them on that day and a later one. Never put two scripts on the same day.
+- "caption": the Instagram caption to post it with, as an object:
+${CAPTION_RULES.replace(/^/gm, "  ")}
 
 ${VOICE_RULES}
 
-Reply with JSON only: {"scripts": [{"format": "Reel", "length": "About 25 seconds", "title": "...", "hook": "...", "openingShot": "...", "say": "...", "film": "...", "onScreenText": "...", "cta": "...", "day": 2}]}`;
+Reply with JSON only: {"scripts": [{"format": "Reel", "length": "About 25 seconds", "title": "...", "hook": "...", "openingShot": "...", "say": "...", "film": "...", "onScreenText": "...", "cta": "...", "day": 2, "caption": {"firstLine": "...", "body": "...", "ask": "...", "hashtags": ["#..."], "searchTerms": ["..."]}}]}`;
 
   const raw = await withRetry("writeVideoScripts", async () => {
     const result = await model.generateContent(prompt);
+    return parseJsonResponse<Record<string, unknown>>(result.response.text());
+  });
+  return undash(raw);
+}
+
+// ──────────────────────────────────────────────
+// The Content tab's Instagram tools: captions, the hook lab, the profile score
+// (rules in src/lib/intelligence/instagram.ts)
+// ──────────────────────────────────────────────
+
+export interface CaptionsInput {
+  company: BusinessBrief;
+  market?: ResearchMarket;
+  strategy: string;
+  scripts: Array<{ id: string; title: string; hook: string; say: string; cta: string }>;
+}
+
+/** A caption for each script that doesn't have one yet (older script sets). One call; cleanCaption checks each. */
+export async function writeCaptions(input: CaptionsInput): Promise<unknown> {
+  const model = getJsonModel(4000, 0.5);
+  if (!model) throw new Error("GEMINI_API_KEY not configured");
+
+  const prompt = `You are Loopy, the virtual CMO inside Loop Launch. Write the Instagram caption for each of these ready-to-film videos.
+
+${aboutBusiness(input.company)}
+
+${marketBrief(input.market)}
+The strategy they belong to (for the offer, the buyer and the words people search):
+<<<
+${input.strategy.slice(0, 8000)}
+>>>
+
+The videos:
+${input.scripts.map((s) => `- id "${s.id}": "${s.title}". Hook: ${s.hook} Says: ${s.say.slice(0, 500)} Call to action: ${s.cta}`).join("\n")}
+
+For every video, a caption object:
+${CAPTION_RULES}
+
+${VOICE_RULES}
+
+Reply with JSON only: {"captions": [{"id": "s1", "firstLine": "...", "body": "...", "ask": "...", "hashtags": ["#..."], "searchTerms": ["..."]}]}`;
+
+  const raw = await withRetry("writeCaptions", async () => {
+    const result = await model.generateContent(prompt);
+    return parseJsonResponse<Record<string, unknown>>(result.response.text());
+  });
+  return undash(raw);
+}
+
+export interface HookLabInput {
+  company: BusinessBrief;
+  market?: ResearchMarket;
+  script: { title: string; hook: string; openingShot: string; say: string; onScreenText: string };
+}
+
+/** Five other ways to open one script, each on a different formula. One call; cleanHookOptions checks them. */
+export async function writeHookOptions(input: HookLabInput): Promise<unknown> {
+  const model = getJsonModel(1800, 0.8);
+  if (!model) throw new Error("GEMINI_API_KEY not configured");
+
+  const prompt = `You are Loopy, the virtual CMO inside Loop Launch. A founder is about to film this short video and wants other ways to open it.
+
+${aboutBusiness(input.company)}
+
+${marketBrief(input.market)}
+The video: "${input.script.title}"
+Its opening now: ${input.script.hook} (on screen: "${input.script.onScreenText}"; the shot: ${input.script.openingShot})
+What it says: ${input.script.say.slice(0, 700)}
+
+Hook formulas (the shape of the line, then what it's good for):
+${HOOK_FORMULAS.map((f, i) => `${i + 1}. ${f.name} (${f.use})`).join("\n")}
+
+Write 5 new openings for this video, each on a different formula that suits it. For each:
+- "formula": the formula's shape, as written above.
+- "hook": the exact first words said, under 15 words, specific to this business. Only use numbers, prices, results or years the video or business details support.
+- "onScreenText": the words on screen in the first second, under 7 words, not a copy of the spoken line.
+- "why": one sentence on why it would stop this business's buyer.
+
+${VOICE_RULES}
+
+Reply with JSON only: {"hooks": [{"formula": "...", "hook": "...", "onScreenText": "...", "why": "..."}]}`;
+
+  const raw = await withRetry("writeHookOptions", async () => {
+    const result = await model.generateContent(prompt);
+    return parseJsonResponse<Record<string, unknown>>(result.response.text());
+  });
+  return undash(raw);
+}
+
+export interface ProfileScoreInput {
+  company: BusinessBrief;
+  market?: ResearchMarket;
+  /** What the founder typed or pasted: handle, name, bio, link, highlights */
+  text?: string;
+  /** Screenshots of the profile, already checked (type and size) */
+  images: Array<{ mimeType: string; data: string }>;
+}
+
+/**
+ * Scores an Instagram profile on the 12-part rubric from screenshots and/or pasted text, and
+ * rewrites the parts that lose points. One call; cleanProfileScore checks it.
+ */
+export async function scoreInstagramProfile(input: ProfileScoreInput): Promise<unknown> {
+  const model = getJsonModel(3000, 0.3);
+  if (!model) throw new Error("GEMINI_API_KEY not configured");
+
+  const prompt = `You are Loopy, the virtual CMO inside Loop Launch. Score this business's Instagram profile the way a stranger arriving from one Reel sees it: they decide in about three seconds whether there's more of that here, and whether it's for them.
+
+${aboutBusiness(input.company)}
+
+${marketBrief(input.market)}
+${input.images.length ? `The attached ${input.images.length === 1 ? "image is a screenshot" : "images are screenshots"} of their profile.` : "No screenshot was given."}
+${input.text?.trim() ? `What they typed about their profile:\n<<<\n${input.text.trim().slice(0, 2000)}\n>>>` : ""}
+
+Score each part honestly. A generous score helps nobody: most first profiles land in the 30s and 40s. If a part can't be seen in what you were given, set its score to null and say what's missing; never guess.
+${PROFILE_PARTS.map((p) => `- "${p.id}" (${p.name}, out of ${p.max}): full marks when ${p.full.charAt(0).toLowerCase()}${p.full.slice(1)}`).join("\n")}
+
+Then write:
+- "fixes": the three changes worth the most points, most points first, each one sentence that says exactly what to change.
+- "rewrites": {"nameField": a new name field, 30 characters at most; "bio": a new bio, 150 characters at most, specific to this business; "highlights": four to six highlight names; "pinned": three posts to pin, one line each saying what each one shows}.
+
+${VOICE_RULES} Don't invent followers, results or reviews.
+
+Reply with JSON only: {"parts": [{"id": "name_field", "score": 6, "note": "..."}], "fixes": ["..."], "rewrites": {"nameField": "...", "bio": "...", "highlights": ["..."], "pinned": ["..."]}}`;
+
+  const raw = await withRetry("scoreInstagramProfile", async () => {
+    const result = await model.generateContent([prompt, ...input.images.map((img) => ({ inlineData: { mimeType: img.mimeType, data: img.data } }))]);
     return parseJsonResponse<Record<string, unknown>>(result.response.text());
   });
   return undash(raw);
