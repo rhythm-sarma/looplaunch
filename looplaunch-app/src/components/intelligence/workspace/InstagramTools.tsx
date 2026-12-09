@@ -283,54 +283,57 @@ export function ProfileScoreCard({
       </div>
 
       {showResult ? (
-        <div className="mt-5 grid gap-6 @4xl:grid-cols-[minmax(0,5fr)_minmax(0,7fr)] items-start">
-          {/* The score and what to fix stay in view beside the 12 parts */}
-          <div className="@4xl:sticky @4xl:top-[124px]">
-            <p className="flex items-baseline gap-1">
-              <span className="text-[40px] leading-none font-semibold tracking-[-0.03em] text-[#F4F4F5] tabular-nums">{score.total}</span>
-              <span className="text-[16px] text-[#8B8B94]">/100</span>
-            </p>
-            <p className="mt-2 text-[13px] text-[#8B8B94]">
-              {unseen.length
-                ? `From ${12 - unseen.length} of 12 parts. ${unseen.map((p) => p.name).join(", ")} ${unseen.length === 1 ? "wasn't" : "weren't"} visible.`
-                : "From all 12 parts."}
-            </p>
-            {score.fixes.length > 0 && (
-              <>
-                <h3 className="mt-5 text-[14px] font-semibold text-[#F4F4F5]">Fix these first</h3>
-                <ol className="mt-2 space-y-2">
-                  {score.fixes.map((f, i) => (
-                    <li key={f} className="flex gap-2.5 text-[14px] leading-relaxed text-[#D4D4D8]">
-                      <span className="w-4 shrink-0 text-right text-[13px] font-medium text-[#8B8B94] tabular-nums">{i + 1}.</span>
-                      <span className="min-w-0">{f}</span>
-                    </li>
-                  ))}
-                </ol>
-              </>
-            )}
+        <div className="mt-5">
+          {/* The score and what to fix stay in view beside the 12 parts. Only the parts share their grid,
+              so the pinned column lets go where the parts end instead of sliding over the rewrites. */}
+          <div className="grid gap-6 @4xl:grid-cols-[minmax(0,5fr)_minmax(0,7fr)] items-start">
+            <div className="@4xl:sticky @4xl:top-[124px]">
+              <p className="flex items-baseline gap-1">
+                <span className="text-[40px] leading-none font-semibold tracking-[-0.03em] text-[#F4F4F5] tabular-nums">{score.total}</span>
+                <span className="text-[16px] text-[#8B8B94]">/100</span>
+              </p>
+              <p className="mt-2 text-[13px] text-[#8B8B94]">
+                {unseen.length
+                  ? `From ${12 - unseen.length} of 12 parts. ${unseen.map((p) => p.name).join(", ")} ${unseen.length === 1 ? "wasn't" : "weren't"} visible.`
+                  : "From all 12 parts."}
+              </p>
+              {score.fixes.length > 0 && (
+                <>
+                  <h3 className="mt-5 text-[14px] font-semibold text-[#F4F4F5]">Fix these first</h3>
+                  <ol className="mt-2 space-y-2">
+                    {score.fixes.map((f, i) => (
+                      <li key={f} className="flex gap-2.5 text-[14px] leading-relaxed text-[#D4D4D8]">
+                        <span className="w-4 shrink-0 text-right text-[13px] font-medium text-[#8B8B94] tabular-nums">{i + 1}.</span>
+                        <span className="min-w-0">{f}</span>
+                      </li>
+                    ))}
+                  </ol>
+                </>
+              )}
+            </div>
+            <ul className="space-y-0">
+              {score.parts.map((p, i) => (
+                <li key={p.id} className="py-2.5 border-t border-[#1C1C21] first:border-t-0 first:pt-0">
+                  <div className="flex items-baseline justify-between gap-3">
+                    <span className="text-[14px] font-medium text-[#F4F4F5]">{p.name}</span>
+                    <span className="text-[13px] tabular-nums text-[#B4B4BC]">{p.score === null ? <span className="text-[#8B8B94]">Not visible</span> : `${p.score} / ${p.max}`}</span>
+                  </div>
+                  <div className="mt-1.5 h-1 rounded-full bg-[#1C1C21] overflow-hidden" aria-hidden="true">
+                    <motion.div
+                      className="h-full rounded-full origin-left"
+                      style={{ background: p.score === null ? "transparent" : PURPLE }}
+                      initial={{ scaleX: 0 }}
+                      animate={{ scaleX: p.score === null ? 0 : p.score / p.max }}
+                      transition={{ duration: 0.6, ease: EASE_OUT, delay: 0.1 + i * 0.04 }}
+                    />
+                  </div>
+                  {p.note && <p className="mt-1.5 text-[13px] leading-relaxed text-[#8B8B94]">{p.note}</p>}
+                </li>
+              ))}
+            </ul>
           </div>
-          <ul className="space-y-0">
-            {score.parts.map((p, i) => (
-              <li key={p.id} className="py-2.5 border-t border-[#1C1C21] first:border-t-0 first:pt-0">
-                <div className="flex items-baseline justify-between gap-3">
-                  <span className="text-[14px] font-medium text-[#F4F4F5]">{p.name}</span>
-                  <span className="text-[13px] tabular-nums text-[#B4B4BC]">{p.score === null ? <span className="text-[#8B8B94]">Not visible</span> : `${p.score} / ${p.max}`}</span>
-                </div>
-                <div className="mt-1.5 h-1 rounded-full bg-[#1C1C21] overflow-hidden" aria-hidden="true">
-                  <motion.div
-                    className="h-full rounded-full origin-left"
-                    style={{ background: p.score === null ? "transparent" : PURPLE }}
-                    initial={{ scaleX: 0 }}
-                    animate={{ scaleX: p.score === null ? 0 : p.score / p.max }}
-                    transition={{ duration: 0.6, ease: EASE_OUT, delay: 0.1 + i * 0.04 }}
-                  />
-                </div>
-                {p.note && <p className="mt-1.5 text-[13px] leading-relaxed text-[#8B8B94]">{p.note}</p>}
-              </li>
-            ))}
-          </ul>
           {(score.rewrites.nameField || score.rewrites.bio || score.rewrites.highlights || score.rewrites.pinned) && (
-            <div className="@4xl:col-span-2 rounded-[16px] bg-[#17171B] p-4 sm:p-5">
+            <div className="mt-6 rounded-[16px] bg-[#17171B] p-4 sm:p-5">
               <h3 className="text-[14px] font-semibold text-[#F4F4F5]">Loopy&apos;s rewrites</h3>
               <dl className="mt-3 grid gap-4 @3xl:grid-cols-2">
                 {score.rewrites.nameField && <Rewrite term="Name field" text={score.rewrites.nameField} />}

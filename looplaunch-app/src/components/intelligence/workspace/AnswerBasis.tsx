@@ -6,8 +6,11 @@ import { ChevronDown, ExternalLink } from "lucide-react";
 import type { ChatMessage } from "@/lib/intelligence/types";
 import { EASE_OUT } from "./tabs";
 
-/** "What this is based on" under an answer: its evidence and sources, folded into one row until opened. */
-export function AnswerBasis({ message }: { message: ChatMessage }) {
+/**
+ * "What this is based on" under an answer: its evidence and sources, folded into one row until opened.
+ * `bare` drops the rule above it, for when it stands in a card of its own.
+ */
+export function AnswerBasis({ message, bare = false }: { message: ChatMessage; bare?: boolean }) {
   const [open, setOpen] = useState(false);
   const evidence = message.evidence ?? [];
   const sources = message.sources ?? [];
@@ -15,7 +18,7 @@ export function AnswerBasis({ message }: { message: ChatMessage }) {
   if (count === 0) return null;
 
   return (
-    <div className="mt-5 pt-4 border-t border-[#1F1F24]">
+    <div className={bare ? undefined : "mt-5 pt-4 border-t border-[#1F1F24]"}>
       <button
         type="button"
         onClick={() => setOpen((o) => !o)}

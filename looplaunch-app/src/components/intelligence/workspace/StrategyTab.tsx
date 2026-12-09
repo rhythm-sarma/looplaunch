@@ -64,7 +64,6 @@ export function StrategyTab({
   const done = new Set(strategy.message.doneDays ?? []);
   const next = nextDayIndex(plan, strategy.message.doneDays);
   const [openDay, setOpenDay] = useState<number | null>(null);
-  const [showFull, setShowFull] = useState(false);
   const [flash, setFlash] = useState<string | null>(null);
   const loading = planState === "loading";
 
@@ -98,10 +97,14 @@ export function StrategyTab({
 
   const scriptsFor = (dayIndex: number) => scripts?.filter((s) => s.day === dayIndex + 1) ?? [];
   const doneCount = plan.days.filter((_, i) => done.has(i)).length;
-  const track = (plan.northStar || plan.killSignal || loading) && (
+  const hasBasis = (strategy.message.evidence?.length ?? 0) + (strategy.message.sources?.length ?? 0) > 0;
+  // Loopy's own plans always have their days (cleanPlan), so a plan without days was read from the text
+  // and its cards would only repeat it: the strategy is then shown once, as Loopy wrote it, instead.
+  const asWritten = plan.days.length === 0;
+  const track = !asWritten && (plan.northStar || plan.killSignal || loading) && (
     <TrackCard plan={plan} loading={loading} />
   );
-  const stopStart = (plan.stop.length > 0 || plan.start.length > 0) && <StopStartCard plan={plan} />;
+  const stopStart = !asWritten && (plan.stop.length > 0 || plan.start.length > 0) && <StopStartCard plan={plan} />;
 
   return (
     <div className="@container">
@@ -127,7 +130,7 @@ export function StrategyTab({
       <div className="grid gap-4 @5xl:grid-cols-[minmax(0,1fr)_340px] @5xl:gap-6 items-start">
         <div className="min-w-0 space-y-4">
           {/* The big idea */}
-          {plan.bigIdea ? (
+          {asWritten ? null : plan.bigIdea ? (
             <motion.section {...rise(0)} aria-labelledby="big-idea" className="px-1 pt-1 pb-3">
               <p id="big-idea" className="text-[14px] text-[#8B8B94]">
                 Big idea
@@ -212,7 +215,7 @@ export function StrategyTab({
           {stopStart}
 
           {/* The strategy's parts */}
-          {plan.sections.length > 0 && (
+          {!asWritten && plan.sections.length > 0 && (
             <motion.section {...rise(3)} aria-labelledby="parts-title" className={card}>
               <h2 id="parts-title" className={`${h2} px-5 sm:px-6 pt-5 pb-1`}>
                 The strategy
@@ -234,37 +237,24 @@ export function StrategyTab({
             </motion.section>
           )}
 
-          {/* The strategy as Loopy wrote it: nothing in it is lost */}
-          <motion.section {...rise(4)} className={card}>
-            <button
-              type="button"
-              onClick={() => setShowFull((s) => !s)}
-              aria-expanded={showFull}
-              className="w-full flex items-center justify-between gap-3 px-5 sm:px-6 py-4 text-left cursor-pointer group"
-            >
-              <span>
-                <span className={`block ${h2}`}>Your {strategy.label}, as Loopy wrote it</span>
-                <span className="block mt-0.5 text-[14px] text-[#B4B4BC]">The whole strategy, with what it&apos;s based on.</span>
-              </span>
-              <ChevronDown className={`w-5 h-5 text-[#8B8B94] shrink-0 transition-transform duration-200 group-hover:text-[#F4F4F5] ${showFull ? "rotate-180" : ""}`} aria-hidden="true" />
-            </button>
-            <AnimatePresence initial={false}>
-              {showFull && (
-                <motion.div
-                  initial={{ height: 0, opacity: 0 }}
-                  animate={{ height: "auto", opacity: 1 }}
-                  exit={{ height: 0, opacity: 0 }}
-                  transition={{ duration: 0.3, ease: EASE_OUT }}
-                  className="overflow-hidden"
-                >
-                  <div className="px-5 sm:px-6 pb-6 border-t border-[#1C1C21] pt-5">
-                    <MarkdownContent content={strategy.message.content} />
-                    <AnswerBasis message={strategy.message} />
-                  </div>
-                </motion.div>
-              )}
-            </AnimatePresence>
-          </motion.section>
+          {asWritten ? (
+            <motion.section {...rise(0)} aria-labelledby="written-title" className={`${card} p-5 sm:p-6`}>
+              <h2 id="written-title" className={h2}>
+                Your {strategy.label}, as Loopy wrote it
+              </h2>
+              <div className="mt-4">
+                <MarkdownContent content={strategy.message.content} />
+              </div>
+              <AnswerBasis message={strategy.message} />
+            </motion.section>
+          ) : (
+            // The cards above are the strategy itself, so all that's left to add is what it's based on.
+            hasBasis && (
+              <motion.section {...rise(4)} className={`${card} px-5 sm:px-6 py-4`}>
+                <AnswerBasis message={strategy.message} bare />
+              </motion.section>
+            )
+          )}
         </div>
 
         {/* Beside the plan on wide screens, staying in view: the number to grow and when to change course */}
