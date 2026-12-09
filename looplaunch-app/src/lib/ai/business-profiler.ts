@@ -22,6 +22,7 @@ import type {
 } from "../intelligence/types";
 import { HOME_MARKET } from "../research/market";
 import { stripDashes } from "../intelligence/humanize";
+import { modelWithFallback } from "./model-fallback";
 
 let genAI: GoogleGenerativeAI | null = null;
 
@@ -32,16 +33,11 @@ function getClient(): GoogleGenerativeAI | null {
   return genAI;
 }
 
-function getModel(modelName = "gemini-3.5-flash-lite", maxOutputTokens = 3000) {
+function getModel(maxOutputTokens = 3000) {
   const client = getClient();
   if (!client) return null;
-  return client.getGenerativeModel({
-    model: modelName,
-    generationConfig: {
-      temperature: 0.2, // Low temperature for high factual accuracy
-      maxOutputTokens,
-    },
-  });
+  // Low temperature for high factual accuracy. Falls back to gemini-3.5-flash while flash-lite is busy.
+  return modelWithFallback(client, { temperature: 0.2, maxOutputTokens });
 }
 
 function parseJsonSafe<T>(text: string): T | null {
@@ -117,7 +113,7 @@ export async function buildBusinessProfile(
   deckText?: string
 ): Promise<CompanyIntelligence> {
   // The highlights take a few hundred extra tokens on top of the profile.
-  const model = getModel(undefined, deckText ? 4000 : 3000);
+  const model = getModel(deckText ? 4000 : 3000);
 
   if (!model) {
     console.log("[BusinessProfiler] Gemini API unavailable: using deterministic profile");

@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { Building2, Globe, Lightbulb, PenLine, Search } from "lucide-react";
+import { Building2, Globe, LayoutList, Lightbulb, PenLine, Search } from "lucide-react";
 import CallChip, { type CallChipStatus } from "@/components/reactbits/CallChip";
 import { stagesDone } from "@/lib/intelligence/summary";
 import type { PipelineStatus } from "@/lib/intelligence/types";
@@ -11,6 +11,8 @@ interface ResearchProgressProps {
   status?: PipelineStatus;
   /** The research is done and Loopy is writing the strategy */
   writing: boolean;
+  /** The strategy is written and Loopy is laying it out for the tabs */
+  layingOut?: boolean;
   companyName: string;
 }
 
@@ -18,7 +20,7 @@ interface ResearchProgressProps {
  * The research as a column of tool chips (React Bits CallChip). The running one fills and keeps its
  * own clock; finished ones wash purple and take a tick; a failed stage shakes red.
  */
-export function ResearchProgress({ status, writing, companyName }: ResearchProgressProps) {
+export function ResearchProgress({ status, writing, layingOut = false, companyName }: ResearchProgressProps) {
   const done = status ? stagesDone(status) : 0;
   const failed = status === "error";
 
@@ -38,7 +40,7 @@ export function ResearchProgress({ status, writing, companyName }: ResearchProgr
   // A chip keeps a clock only once it has run while this page was open; stages finished before
   // the visit have no honest duration to show.
   const [watched, setWatched] = useState<number[]>([]);
-  const runningNow = status ? [0, 1, 2, 3, 4].filter((i) => (i < 4 ? stateOf(i) === "running" : writing)) : [];
+  const runningNow = status ? [0, 1, 2, 3, 4, 5].filter((i) => (i < 4 ? stateOf(i) === "running" : i === 4 ? writing : layingOut)) : [];
   const newlyRunning = runningNow.filter((i) => !watched.includes(i));
   if (newlyRunning.length) setWatched([...watched, ...newlyRunning]);
 
@@ -69,10 +71,29 @@ export function ResearchProgress({ status, writing, companyName }: ResearchProgr
         <CallChip
           icon={<PenLine size={15} strokeWidth={1.8} />}
           name="Write"
-          argument="your 7-day plan"
-          status={writing ? "running" : "idle"}
+          argument="your 7-day strategy"
+          status={writing ? "running" : layingOut ? "done" : "idle"}
           expectedMs={45_000}
           showTimer={watched.includes(4)}
+          size={36}
+          radius={12}
+          color="#F4F4F5"
+          surfaceColor="#1C1C21"
+          progressColor="#8B5CF6"
+          progressOpacity={0.22}
+          doneColor="#A78BFA"
+          errorColor="#F87171"
+          className="max-w-full"
+        />
+      </li>
+      <li className="max-w-full">
+        <CallChip
+          icon={<LayoutList size={15} strokeWidth={1.8} />}
+          name="Lay out"
+          argument="your plan, day by day"
+          status={layingOut ? "running" : "idle"}
+          expectedMs={20_000}
+          showTimer={watched.includes(5)}
           size={36}
           radius={12}
           color="#F4F4F5"

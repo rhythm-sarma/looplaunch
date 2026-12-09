@@ -2,33 +2,32 @@
 
 import { useState, useEffect, useRef, useCallback, Suspense } from "react";
 import { motion, AnimatePresence, MotionConfig } from "motion/react";
-import { useSearchParams } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
-import { Copy, Download, ExternalLink, ChevronDown, ChevronRight, RotateCcw, Network, Lock, X } from "lucide-react";
+import { ChevronRight, Download, RotateCcw, Lock, X } from "lucide-react";
 import type {
-  StatusResponse,
-  PipelineStatus,
+  AnalysisSection,
   ChatMessage,
   ContentTool,
+  PipelineStatus,
+  StatusResponse,
+  StrategyPlan,
+  VideoScript,
 } from "@/lib/intelligence/types";
-import { AnalysisMenu, type StrategyAnswer } from "@/components/intelligence/AnalysisMenu";
+import { AnalysisMenu } from "@/components/intelligence/AnalysisMenu";
 import { useMenuDocked } from "@/components/intelligence/menu-docked";
-import { MindMapDialog, parseMindMap } from "@/components/intelligence/MindMap";
-import { latestPlan } from "@/lib/plan-email/plan";
+import { MindMapView, parseMindMap, type MindMapLink } from "@/components/intelligence/MindMap";
 import { PlanReady } from "@/components/intelligence/PlanReady";
 import { ContentTools } from "@/components/intelligence/ContentTools";
 import { MiniTick } from "@/components/ui/MiniTick";
-import { MarkdownContent } from "@/components/intelligence/MarkdownContent";
 import { IntelligenceSidebar } from "@/components/intelligence/IntelligenceSidebar";
 import { LoopyMascot } from "@/components/loopy/LoopyMascot";
 import { LockedResults } from "@/components/intelligence/LockedResults";
 import { LoopyPuzzle } from "@/components/loopy/LoopyPuzzle";
-import { LoopyTip } from "@/components/loopy/LoopyTip";
 import LatticeLoader from "@/components/reactbits/LatticeLoader";
 import BellToggle from "@/components/reactbits/BellToggle";
 import SlingButton from "@/components/reactbits/SlingButton";
 import { ResearchProgress } from "@/components/intelligence/ResearchProgress";
-import { Tip } from "@/components/ui/Tip";
 import { toast } from "@/lib/toast";
 import { AccountMenu } from "@/components/auth/AccountMenu";
 import { LoginPrompt } from "@/components/auth/LoginPrompt";
@@ -37,6 +36,22 @@ import { PRIMARY_INLINE, SECONDARY_INLINE } from "@/components/ui/fields";
 import { possessive } from "@/lib/intelligence/summary";
 import { APP_HEADER_STYLE, PageTransition } from "@/components/app/PageTransition";
 import { useAuthUser } from "@/lib/auth/use-auth-user";
+import {
+  dayName,
+  mindMapFromPlan,
+  nextDayIndex,
+  planDaysFrom,
+  planOf,
+  sectionThread,
+  sevenDayPrompt,
+  strategyAnswers,
+} from "@/lib/intelligence/plan";
+import { MIN_PLAN_STEPS } from "@/lib/plan-email/plan";
+import { AnalysisTabs } from "@/components/intelligence/workspace/AnalysisTabs";
+import { StrategyTab, type StrategyFocus } from "@/components/intelligence/workspace/StrategyTab";
+import { ContentTab, type ContentFocus } from "@/components/intelligence/workspace/ContentTab";
+import { SectionThread } from "@/components/intelligence/workspace/SectionThread";
+import { ASK_PLACEHOLDER, EASE_OUT, isSection } from "@/components/intelligence/workspace/tabs";
 
 // ──────────────────────────────────────────────
 // Pipeline Stage Configuration
@@ -56,103 +71,75 @@ const STAGE_LABELS: Record<PipelineStatus, string> = {
   error: "Research stopped",
 };
 
-/** How a new message arrives in the conversation. */
-const ARRIVE = { duration: 0.32, ease: [0.22, 1, 0.36, 1] } as const;
-
-/** The two views a phone or tablet switches between; from desktop width up both show side by side. */
-const VIEWS = [
-  ["chat", "Strategy"],
-  ["intel", "Search intel"],
-] as const;
-type View = (typeof VIEWS)[number][0];
-const VIEW_SLIDE = { type: "spring", stiffness: 420, damping: 36 } as const;
-
-/** The first strategy is generated automatically as soon as research finishes. */
-const sevenDayPrompt = (company: string) =>
-  `Build a prioritized 7-Day execution strategy for ${company}. Focus on fast customer traction, positioning that fits how its buyers really shop, short-form organic content, and the quickest ways to reach those buyers. Fit every step to this kind of business.`;
-
-const fourteenDayPrompt = (company: string) =>
-  `Build a comprehensive 14-Day marketing and growth strategy for ${company}. Cover positioning differentiation, short-form video content, competitor comparisons, the channels where its buyers already are, and conversion funnels. Fit every step to this kind of business.`;
-
-/** Long built-in prompts are shown as a short divider label instead of a chat bubble. */
-function autoPromptLabel(content: string): string | null {
-  if (content.startsWith("Build a prioritized 7-Day execution strategy for")) return "7-day strategy";
-  if (content.startsWith("Build a comprehensive 14-Day marketing and growth strategy for")) return "14-day strategy";
-  return null;
-}
-
-interface Suggestion {
-  label: string;
-  prompt: string;
-  primary?: boolean;
-}
-
-/** Extra next-step questions, used to top up whatever the AI suggests. */
-const SUGGESTED_QUESTIONS = [
-  "Write the scripts for the videos in this plan",
-  "Turn this into a simple daily checklist",
-  "What numbers should I track each day?",
-  "How do I beat my biggest competitor?",
-  "What should I do if nothing works by day 3?",
-];
-
-function suggestionsFor(msg: ChatMessage, company: string, has14Day: boolean): Suggestion[] {
-  const fromAi = (msg.followUpQuestions ?? []).filter((q) => !/14[- ]day/i.test(q));
-  const seen = new Set(fromAi.map((q) => q.toLowerCase()));
-  const extra = SUGGESTED_QUESTIONS.filter((q) => !seen.has(q.toLowerCase()));
-  // Three chips in all: the 14-day strategy (until it's written) and the best questions.
-  const questions = [...fromAi, ...extra].slice(0, has14Day ? 3 : 2).map((q) => ({ label: q, prompt: q }));
-  return has14Day
-    ? questions
-    : [{ label: "Get my 14-day strategy", prompt: fourteenDayPrompt(company), primary: true }, ...questions];
-}
+const without = <T,>(record: Record<string, T>, key: string): Record<string, T> => Object.fromEntries(Object.entries(record).filter(([k]) => k !== key));
+const isDayPlan = (m: ChatMessage) => planDaysFrom(m.content).length >= MIN_PLAN_STEPS;
 
 // ──────────────────────────────────────────────
 // Main Intelligence Page Component
 // ──────────────────────────────────────────────
 
+/**
+ * One analysis. While the research runs: the wait screen with Loopy's puzzle. When it's done:
+ * the strategy as tabs (Strategy, Content, Mind map, Research), each with its own questions to
+ * Loopy underneath. Built from the strategy answers in the conversation (lib/intelligence/plan.ts).
+ */
 function IntelligencePageContent() {
   const searchParams = useSearchParams();
+  const router = useRouter();
   const sessionId = searchParams.get("session");
+  const tabParam = searchParams.get("tab");
 
   // Pipeline & Session state
   const [status, setStatus] = useState<StatusResponse | null>(null);
   const [isGathering, setIsGathering] = useState(true);
   const [companyName, setCompanyName] = useState<string>("Company");
 
-  // Conversational state
+  // The conversation: the strategies and every tab's questions
   const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const messagesRef = useRef<ChatMessage[]>([]);
+  useEffect(() => {
+    messagesRef.current = messages;
+  }, [messages]);
   // Messages already saved when the page opened; only the ones after them animate in.
   const [baseCount, setBaseCount] = useState<number | null>(null);
-  const [question, setQuestion] = useState("");
+  // What's typed in the question bar, kept per tab
+  const [drafts, setDrafts] = useState<Record<AnalysisSection, string>>({ strategy: "", content: "", mindmap: "", research: "" });
   const [isAsking, setIsAsking] = useState(false);
+  // The tab the question being answered came from; null for a built-in strategy prompt
+  const [askingFrom, setAskingFrom] = useState<AnalysisSection | null>(null);
   // Goes up on every question sent: the send button's arrow shoots up (SlingButton fireKey).
   const [sendCount, setSendCount] = useState(0);
   const [error, setError] = useState("");
   const [latestStreamingMsgId, setLatestStreamingMsgId] = useState<string | null>(null);
-  const [mindMapIndex, setMindMapIndex] = useState<number | null>(null);
-  // "What this is based on" under each answer starts folded; these are the ones opened (by answer key)
-  const [basisOpen, setBasisOpen] = useState<Record<string, boolean>>({});
-  // The ☰ menu's content tools window, open at one tool (null: closed)
+  // The content tools window, open at one tool (null: closed)
   const [contentTool, setContentTool] = useState<ContentTool | null>(null);
-  const closeContent = useCallback(() => setContentTool(null), []);
-  // Below desktop width the conversation and the search intel take turns instead of sitting side by side.
-  const [view, setView] = useState<View>("chat");
-  // Each view keeps its own place on the page, so going to the search intel and back doesn't lose your spot.
-  const viewScroll = useRef<Record<View, number>>({ chat: 0, intel: 0 });
-  const viewMounted = useRef(false);
-  const switchView = (next: View) => {
-    if (next === view) return;
-    viewScroll.current[view] = window.scrollY;
-    setView(next);
+
+  // ─── Tabs ───
+  const [tab, setTab] = useState<AnalysisSection>(isSection(tabParam) ? tabParam : "strategy");
+  // Each tab keeps its own place on the page, so going to another tab and back doesn't lose your spot.
+  const tabScroll = useRef<Partial<Record<AnalysisSection, number>>>({});
+  const tabsRef = useRef<HTMLDivElement>(null);
+  const tabMounted = useRef(false);
+  const [strategyFocus, setStrategyFocus] = useState<StrategyFocus | null>(null);
+  const [contentFocus, setContentFocus] = useState<ContentFocus | null>(null);
+  const switchTab = (next: AnalysisSection) => {
+    if (next === tab) return;
+    tabScroll.current[tab] = window.scrollY;
+    setTab(next);
+    if (sessionId) router.replace(`/intelligence?session=${encodeURIComponent(sessionId)}&tab=${next}`, { scroll: false });
   };
   useEffect(() => {
-    if (!viewMounted.current) {
-      viewMounted.current = true;
+    if (!tabMounted.current) {
+      tabMounted.current = true;
       return;
     }
-    window.scrollTo({ top: viewScroll.current[view], behavior: "instant" });
-  }, [view]);
+    // Back where you were on this tab; a tab not seen yet opens at its top (under the tab bar).
+    const bar = tabsRef.current;
+    const tabsTop = bar ? bar.getBoundingClientRect().top + window.scrollY - 56 : 0;
+    const saved = tabScroll.current[tab];
+    window.scrollTo({ top: saved ?? Math.min(window.scrollY, Math.max(0, tabsTop)), behavior: "instant" });
+  }, [tab]);
+
   const user = useAuthUser();
   const claimedRef = useRef<string | null>(null);
 
@@ -187,8 +174,6 @@ function IntelligencePageContent() {
     }).catch(() => {});
   }, [user, sessionId]);
   const autoAskedRef = useRef(false);
-
-  const bottomRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
 
   // ─── Poll pipeline status & hydrate messages ───
@@ -258,14 +243,27 @@ function IntelligencePageContent() {
     };
   }, [sessionId]);
 
-  // ─── Auto-scroll to bottom of conversation ───
+  // ─── The strategies, and the one the tabs show ───
+  const strategies = strategyAnswers(messages);
+  const newest = strategies.at(-1);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  // A strategy written later (a retry) opens as soon as it arrives.
+  const [seenStrategies, setSeenStrategies] = useState(0);
+  if (strategies.length !== seenStrategies) {
+    if (seenStrategies > 0 && strategies.length > seenStrategies && newest) setSelectedId(newest.message.id);
+    setSeenStrategies(strategies.length);
+  }
+  const selected = strategies.find((s) => s.message.id === selectedId) ?? newest;
+  const plan = selected ? planOf(selected.message) : null;
+  // The strategy on screen, for questions about it (read when one is sent, not during render)
+  const shownPlanRef = useRef<string | undefined>(undefined);
   useEffect(() => {
-    bottomRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
-  }, [messages, isAsking]);
+    shownPlanRef.current = selected?.message.id;
+  }, [selected?.message.id]);
 
   // ─── Auto-resize textarea ───
   const handleTextareaInput = (e: React.ChangeEvent<HTMLTextAreaElement>) => {
-    setQuestion(e.target.value);
+    setDrafts((d) => ({ ...d, [tab]: e.target.value }));
     const target = e.target;
     target.style.height = "auto";
     target.style.height = `${Math.min(target.scrollHeight, 180)}px`;
@@ -274,14 +272,15 @@ function IntelligencePageContent() {
   };
 
   // ─── Send Question ───
-  const handleAsk = async (explicitQuestion?: string) => {
+  /** `from`: the tab it's asked from (the open one by default), or null for a built-in strategy prompt. */
+  const handleAsk = async (explicitQuestion?: string, from?: AnalysisSection | null) => {
+    const section = from === null ? null : (from ?? tab);
     if (chatLocked) {
       askToLogIn("chat");
       return;
     }
-    const questionText = (explicitQuestion || question).trim();
+    const questionText = (explicitQuestion ?? (section ? drafts[section] : "")).trim();
     if (!questionText || !sessionId || isAsking) return;
-    setView("chat");
     setSendCount((n) => n + 1);
 
     const userMsgId = `user-${Date.now()}`;
@@ -290,23 +289,27 @@ function IntelligencePageContent() {
       role: "user",
       content: questionText,
       timestamp: new Date().toISOString(),
+      ...(section ? { section } : {}),
     };
 
     setMessages((prev) => [...prev, optimisticUserMsg]);
     setIsAsking(true);
+    setAskingFrom(section);
     setError("");
-    setQuestion("");
+    if (explicitQuestion === undefined && section) setDrafts((d) => ({ ...d, [section]: "" }));
 
     if (inputRef.current) {
       inputRef.current.style.height = "auto";
       inputRef.current.style.overflowY = "hidden";
     }
+    // The question lands at the end of its tab's thread: follow it there.
+    if (section) window.setTimeout(() => document.getElementById(`thread-end-${section}`)?.scrollIntoView({ behavior: "smooth", block: "end" }), 80);
 
     try {
       const res = await fetch("/api/intelligence/ask", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ sessionId, question: questionText }),
+        body: JSON.stringify({ sessionId, question: questionText, section: section ?? undefined, planId: shownPlanRef.current }),
       });
 
       if (!res.ok) {
@@ -314,13 +317,11 @@ function IntelligencePageContent() {
         if (res.status === 401 && errData.loginRequired) {
           // Signed out after the first answer: give the question back and ask them to log in.
           setMessages((prev) => prev.filter((m) => m.id !== userMsgId));
-          setQuestion(questionText);
+          if (section) setDrafts((d) => ({ ...d, [section]: questionText }));
           askToLogIn("chat");
-          setIsAsking(false);
           return;
         }
         setError(errData.error || "Loopy couldn't answer that. Please try again.");
-        setIsAsking(false);
         return;
       }
 
@@ -352,6 +353,7 @@ function IntelligencePageContent() {
           followUpQuestions: data.answer.followUpQuestions,
           researchStatus: data.answer.researchStatus,
           queryIntent: data.answer.queryIntent,
+          ...(section ? { section } : {}),
         };
         setLatestStreamingMsgId(newId);
         setMessages((prev) => [...prev, assistantMsg]);
@@ -360,7 +362,7 @@ function IntelligencePageContent() {
       setError("Couldn't reach Loop Launch. Check your connection and try again.");
     } finally {
       setIsAsking(false);
-      setTimeout(() => inputRef.current?.focus(), 150);
+      setAskingFrom(null);
     }
   };
 
@@ -380,38 +382,123 @@ function IntelligencePageContent() {
     }
     // Starting the request is this effect's job; it shows the question right away.
     // eslint-disable-next-line react-hooks/set-state-in-effect
-    handleAsk(sevenDayPrompt(companyName));
+    handleAsk(sevenDayPrompt(companyName), null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isReady, messages.length, strategyPending, locked, user]);
 
-  // The results are ready but locked: the login pop-up opens by itself ("Not now" leaves the lock screen).
-  const resultsPromptOpen = isReady && locked && !resultsPromptDismissed;
+  // ─── Lay each strategy out for the tabs (one AI call, saved with it) ───
+  const [planState, setPlanState] = useState<Record<string, "loading" | "error">>({});
+  const layOut = async (messageId: string) => {
+    setPlanState((s) => ({ ...s, [messageId]: "loading" }));
+    try {
+      const res = await fetch("/api/intelligence/plan", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ sessionId, messageId, part: "plan" }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.plan) throw new Error(data.error);
+      setMessages((prev) => prev.map((m) => (m.id === messageId ? { ...m, plan: data.plan as StrategyPlan } : m)));
+      setPlanState((s) => without(s, messageId));
+    } catch {
+      setPlanState((s) => ({ ...s, [messageId]: "error" }));
+    }
+  };
+  // As soon as a strategy is written, and the first time an older analysis opens.
+  const planToLayOut =
+    isReady && !locked && user && selected && selected.message.plan?.source !== "ai" && !planState[selected.message.id] && isDayPlan(selected.message)
+      ? selected.message.id
+      : null;
+  useEffect(() => {
+    if (!planToLayOut) return;
+    // Starting the request is this effect's job; it marks the strategy as loading straight away,
+    // so it runs once per strategy.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    layOut(planToLayOut);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [planToLayOut]);
 
-  const has14Day = messages.some((m) => m.role === "user" && autoPromptLabel(m.content) === "14-day strategy");
+  // ─── Scripts, written when the founder slides for them ───
+  const writeScripts = async (messageId: string) => {
+    const res = await fetch("/api/intelligence/plan", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ sessionId, messageId, part: "scripts" }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !Array.isArray(data.scripts)) throw new Error(data.error || "Please slide again in a moment.");
+    setMessages((prev) => prev.map((m) => (m.id === messageId ? { ...m, scripts: data.scripts as VideoScript[] } : m)));
+  };
 
-  // The strategies on this page, for the ☰ menu (PDF, daily emails, mind map). A strategy still being
-  // written doesn't count yet. Older analyses fall back to the newest answer with a day-by-day plan.
-  const strategies: StrategyAnswer[] = messages.flatMap((m, i) => {
-    if (m.role !== "assistant" || m.id === latestStreamingMsgId) return [];
-    const asked = messages.slice(0, i).findLast((x) => x.role === "user");
-    const label = asked ? autoPromptLabel(asked.content) : null;
-    return label ? [{ index: i, label }] : [];
-  });
-  if (!strategies.length) {
-    const plan = latestPlan(messages.filter((m) => m.id !== latestStreamingMsgId));
-    if (plan) strategies.push({ index: plan.index, label: "strategy" });
-  }
+  // ─── Ticking a day off (saved, so it's there on any device) ───
+  const toggleDay = async (messageId: string, day: number, done: boolean) => {
+    const before = messagesRef.current.find((m) => m.id === messageId)?.doneDays ?? [];
+    const after = done ? [...new Set([...before, day])].sort((a, b) => a - b) : before.filter((d) => d !== day);
+    const setDone = (days: number[]) => setMessages((prev) => prev.map((m) => (m.id === messageId ? { ...m, doneDays: days } : m)));
+    setDone(after);
+    try {
+      const res = await fetch("/api/intelligence/plan", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ sessionId, messageId, doneDays: after }),
+      });
+      if (!res.ok) throw new Error();
+    } catch {
+      setDone(before);
+      toast("Couldn't save that", { description: "Check your connection and tick it again.", tone: "error" });
+    }
+  };
 
+  // ─── Moving between tabs ───
+  const openScript = (id: string) => {
+    setContentFocus({ script: id, key: Date.now() });
+    switchTab("content");
+  };
+  const openDay = (day: number) => {
+    setStrategyFocus({ day, key: Date.now() });
+    switchTab("strategy");
+  };
+  const openLink = (link: MindMapLink) => {
+    if ("script" in link) return openScript(link.script);
+    setStrategyFocus({ day: "day" in link ? link.day : undefined, section: "section" in link ? link.section : undefined, key: Date.now() });
+    switchTab("strategy");
+  };
+  /** Starts a question in the open tab's bar ("About Tuesday (Film the Reel): ") */
+  const askAbout = (prompt: string) => {
+    setDrafts((d) => ({ ...d, [tab]: prompt }));
+    window.setTimeout(() => {
+      const input = inputRef.current;
+      if (!input) return;
+      input.focus();
+      input.setSelectionRange(input.value.length, input.value.length);
+    }, 60);
+  };
+
+  // ─── The wait: research, then the first strategy, then laying it out ───
   // Nothing about the analysis is known until the first status answers: show a quiet loader, not
   // the research wait screen (a finished analysis would flash "Researching Company" first).
   const loaded = status !== null || Boolean(error);
-  // One continuous wait (and one puzzle) from research through the first strategy.
-  const showInitialWait =
-    loaded &&
-    (isGathering || (isReady && !locked && !hasAnswer && (isAsking || messages.length === 0 || waitingForStrategy) && !error));
+  const firstWait =
+    loaded && (isGathering || (isReady && !locked && !hasAnswer && (isAsking || messages.length === 0 || waitingForStrategy) && !error));
+  // The strategy written during this visit keeps the wait screen up while Loopy lays it out, so the
+  // Strategy tab opens complete. Older analyses open straight away and lay out in the tab.
+  const [prevFirstWait, setPrevFirstWait] = useState(firstWait);
+  const [wroteId, setWroteId] = useState<string | null>(null);
+  const justWrote = prevFirstWait && !firstWait && hasAnswer;
+  if (prevFirstWait !== firstWait) {
+    setPrevFirstWait(firstWait);
+    if (justWrote && newest) setWroteId(newest.message.id);
+  }
+  const layingOut =
+    Boolean(newest) &&
+    (justWrote || wroteId === newest!.message.id) &&
+    newest!.message.plan?.source !== "ai" &&
+    planState[newest!.message.id] !== "error" &&
+    isDayPlan(newest!.message);
+  const showInitialWait = firstWait || layingOut;
   const showConversation = isReady && !locked && !showInitialWait;
 
-  // The moment the first strategy lands after the wait: a "Your plan is ready" card with the green tick.
+  // The moment the plan opens after the wait: a "Your plan is ready" card with the green tick.
   const [prevWaiting, setPrevWaiting] = useState(showInitialWait);
   const [planReady, setPlanReady] = useState(false);
   if (prevWaiting !== showInitialWait) {
@@ -419,9 +506,9 @@ function IntelligencePageContent() {
     if (prevWaiting && !showInitialWait && hasAnswer) setPlanReady(true);
   }
   const hidePlanReady = useCallback(() => setPlanReady(false), []);
-  const strategyDay1 = planReady ? latestPlan(messages)?.steps[0] : undefined;
+  const firstDay = planReady && plan?.days[0];
 
-  // "Notify me when it's ready": a browser notification once the strategy lands, if the tab is in the background.
+  // "Notify me when it's ready": a browser notification once the plan is ready, if the tab is in the background.
   const [notify, setNotify] = useState(false);
   const wasWaitingRef = useRef(showInitialWait);
   useEffect(() => {
@@ -431,7 +518,7 @@ function IntelligencePageContent() {
     if (notify && document.visibilityState === "hidden" && "Notification" in window && Notification.permission === "granted") {
       new Notification("Your Loop Launch plan is ready", { body: `Loopy has written the 7-day strategy for ${companyName}.`, icon: "/icon.png" });
     }
-    if (notify) toast("Your plan is ready", { description: `The 7-day strategy for ${companyName} is below.` });
+    if (notify) toast("Your plan is ready", { description: `The 7-day strategy for ${companyName} is open.` });
   }, [showInitialWait, hasAnswer, notify, companyName]);
 
   const toggleNotify = async (on: boolean) => {
@@ -455,34 +542,29 @@ function IntelligencePageContent() {
   };
 
   // Small wins get the green tick for a moment: a copied answer, a saved PDF.
-  const [copiedIndex, setCopiedIndex] = useState<number | null>(null);
+  const [copiedId, setCopiedId] = useState<string | null>(null);
   const [pdfDoneIndex, setPdfDoneIndex] = useState<number | null>(null);
-  const flash = (set: (fn: (v: number | null) => number | null) => void, index: number, ms: number) => {
-    set(() => index);
-    window.setTimeout(() => set((v) => (v === index ? null : v)), ms);
-  };
 
-  const copyAnswer = async (content: string, index: number) => {
+  const copyAnswer = async (answer: ChatMessage) => {
     try {
-      await navigator.clipboard.writeText(content);
-      flash(setCopiedIndex, index, 1800);
+      await navigator.clipboard.writeText(answer.content);
+      setCopiedId(answer.id);
+      window.setTimeout(() => setCopiedId((v) => (v === answer.id ? null : v)), 1800);
       toast("Answer copied", { description: "Paste it into a doc or a message; headings and lists come with it." });
     } catch {
       toast("Couldn't copy", { description: "Your browser blocked the clipboard. Select the text and copy it instead.", tone: "error" });
     }
   };
 
-  const mindMapMsg = mindMapIndex !== null ? messages[mindMapIndex] : undefined;
-  const mindMapData = mindMapMsg ? parseMindMap(mindMapMsg.content, `${companyName} plan`) : null;
-
-  // "Download PDF": the answer, what it's based on, and its mind map at the end. pdf-lib and the
+  // "Download PDF": the strategy, what it's based on, and its mind map at the end. pdf-lib and the
   // fonts load only when someone asks (src/lib/intelligence/download-pdf.ts).
   const [pdfIndex, setPdfIndex] = useState<number | null>(null);
   const downloadPdf = async (index: number) => {
     const msg = messages[index];
     if (!msg || pdfIndex !== null) return;
+    const ref = strategies.find((s) => s.index === index);
+    const builtIn = ref && ref.label !== "strategy" ? ref.label : null;
     const asked = messages.slice(0, index).findLast((m) => m.role === "user");
-    const builtIn = asked ? autoPromptLabel(asked.content) : null;
     setPdfIndex(index);
     try {
       const { downloadAnalysisPdf } = await import("@/lib/intelligence/download-pdf");
@@ -500,11 +582,12 @@ function IntelligencePageContent() {
         },
         builtIn || "answer"
       );
-      flash(setPdfDoneIndex, index, 2600);
+      setPdfDoneIndex(index);
+      window.setTimeout(() => setPdfDoneIndex((v) => (v === index ? null : v)), 2600);
       toast("PDF downloaded", { description: "Your plan is in your downloads, with its mind map on the last page." });
     } catch (err) {
       console.error("[PDF] Couldn't make the PDF:", err);
-      toast("Couldn't make the PDF", { description: "Please try again. If it keeps failing, copy the answer instead.", tone: "error" });
+      toast("Couldn't make the PDF", { description: "Please try again. If it keeps failing, copy the strategy instead.", tone: "error" });
     } finally {
       setPdfIndex(null);
     }
@@ -533,6 +616,60 @@ function IntelligencePageContent() {
     );
   }
 
+  // ─── What the title row says: how far through the plan they are ───
+  const doneDays = selected?.message.doneDays ?? [];
+  const next = plan ? nextDayIndex(plan, doneDays) : -1;
+  const subline = !selected || !plan || plan.days.length === 0
+    ? selected
+      ? `Your ${selected.label}.`
+      : undefined
+    : next === -1
+      ? `All ${plan.days.length} days of your ${selected.label} are done.`
+      : `${doneDays.filter((d) => d < plan.days.length).length} of ${plan.days.length} days done. Next up on ${dayName(plan.days[next].day)}: ${plan.days[next].title}.`;
+
+  const scripts = selected?.message.scripts ?? [];
+  const mindMap =
+    selected && plan
+      ? plan.days.length
+        ? mindMapFromPlan(plan, selected.message.scripts, companyName)
+        : parseMindMap(selected.message.content, `${companyName} plan`)
+      : null;
+  // The Content tab's questions open once there are scripts to ask about.
+  const barVisible = showConversation && (tab !== "content" || scripts.length > 0);
+
+  const thread = (section: AnalysisSection, hideStarters = false) => (
+    <SectionThread
+      section={section}
+      turns={sectionThread(messages, section)}
+      baseCount={baseCount}
+      latestStreamingId={latestStreamingMsgId}
+      isAsking={isAsking && askingFrom === section}
+      busy={isAsking}
+      copiedId={copiedId}
+      onCopy={copyAnswer}
+      onAsk={(q) => handleAsk(q, section)}
+      hideStarters={hideStarters}
+    />
+  );
+
+  const noStrategyYet = (
+    <div className="pt-12 pb-24 flex flex-col items-center text-center max-w-md mx-auto w-full">
+      <LoopyMascot size={72} className="mb-4" />
+      <h2 className="text-[22px] leading-tight font-semibold text-[#F4F4F5] mb-2">Your research on {companyName} is ready</h2>
+      <p className="text-[15px] text-[#B4B4BC] mb-6 leading-relaxed">
+        {isAsking && askingFrom === null ? "Loopy is writing your 7-day strategy." : "The 7-day strategy didn't come through. Try again, or ask your own question below."}
+      </p>
+      {isAsking && askingFrom === null ? (
+        <LatticeLoader label="Writing your 7-day strategy" pattern="orbit" fontSize={14} />
+      ) : (
+        <button type="button" onClick={() => handleAsk(sevenDayPrompt(companyName), null)} disabled={isAsking} className={PRIMARY_INLINE}>
+          Write my 7-day strategy
+          <ChevronRight className="w-4 h-4" aria-hidden="true" />
+        </button>
+      )}
+    </div>
+  );
+
   return (
     <MotionConfig reducedMotion="user">
     <PageTransition>
@@ -545,13 +682,17 @@ function IntelligencePageContent() {
           <AnalysisMenu
             sessionId={sessionId}
             companyName={companyName}
-            strategies={strategies}
+            strategies={strategies.map((s) => ({ index: s.index, label: s.label }))}
             pdfIndex={pdfIndex}
             pdfDoneIndex={pdfDoneIndex}
             onDownloadPdf={downloadPdf}
             onOpenContent={setContentTool}
             contentReady={isReady}
-            onOpenMindMap={setMindMapIndex}
+            onOpenMindMap={(index) => {
+              const ref = strategies.find((s) => s.index === index);
+              if (ref) setSelectedId(ref.message.id);
+              switchTab("mindmap");
+            }}
             onNeedLogin={() => askToLogIn("results")}
           />
           <LogoMenu
@@ -589,7 +730,7 @@ function IntelligencePageContent() {
             <div className="flex items-center gap-2 text-[13px] text-[#B4B4BC]">
               <span className="w-3.5 h-3.5 border-2 border-[#B4B4BC] border-t-transparent rounded-full animate-spin shrink-0" aria-hidden="true" />
               {(() => {
-                const label = isReady ? "Writing your 7-day strategy" : status ? STAGE_LABELS[status.status] : "Getting started";
+                const label = layingOut ? "Laying out your plan" : isReady ? "Writing your 7-day strategy" : status ? STAGE_LABELS[status.status] : "Getting started";
                 return (
                   <span key={label} className="ll-swap hidden sm:inline-block">
                     {label}
@@ -615,7 +756,7 @@ function IntelligencePageContent() {
           </div>
         )}
 
-        {/* ─── Pipeline Gathering State ─── (popLayout: the leaving wait screen fades without pushing the answer down) */}
+        {/* ─── Pipeline Gathering State ─── (popLayout: the leaving wait screen fades without pushing the plan down) */}
         <AnimatePresence mode="popLayout">
           {showInitialWait && (
             <motion.div
@@ -626,29 +767,35 @@ function IntelligencePageContent() {
               className="pt-12 sm:pt-16 pb-20 flex flex-col items-center text-center my-auto"
             >
               <h1 className="text-[26px] sm:text-[30px] leading-tight font-semibold tracking-[-0.02em] [text-wrap:balance]">
-                {isReady ? "Writing your 7-day strategy" : `Researching ${companyName}`}
+                {layingOut ? "Laying out your plan" : isReady ? "Writing your 7-day strategy" : `Researching ${companyName}`}
               </h1>
               <p className="mt-2 text-[16px] leading-6 text-[#B4B4BC] max-w-[52ch]">
-                {isReady
-                  ? `The research on ${companyName} is done. Loopy is turning it into a plan you can start this week.`
-                  : "Loop Launch reads your website, then searches Google for your competitors, their ads and your buyers' questions. It takes a few minutes."}
+                {layingOut
+                  ? `Your strategy for ${companyName} is written. Loopy is turning it into a plan you can work through, day by day.`
+                  : isReady
+                    ? `The research on ${companyName} is done. Loopy is turning it into a plan you can start this week.`
+                    : "Loop Launch reads your website, then searches Google for your competitors, their ads and your buyers' questions. It takes a few minutes."}
               </p>
 
               {/* Loopy puzzle to play while the pipeline runs */}
               <LoopyPuzzle
                 className="max-w-2xl mt-8 mb-8"
                 messages={[
-                  isReady ? "Writing your 7-day strategy…" : status?.statusMessage || "Getting started…",
+                  layingOut ? "Laying out your plan…" : isReady ? "Writing your 7-day strategy…" : status?.statusMessage || "Getting started…",
                   `Loopy is studying ${companyName}…`,
                 ]}
               />
 
-              {/* The same four stages the dashboard and History show, with the server's own line for the step it's on */}
+              {/* The same stages the dashboard and History show, with the server's own line for the step it's on */}
               <div className="w-full max-w-xl rounded-[20px] bg-[#111114] p-5 text-left">
                 <div className="flex flex-wrap items-start justify-between gap-3">
                   <p className="text-[14px] text-[#F4F4F5] min-w-0 flex-1" aria-live="polite">
                     {(() => {
-                      const line = isReady ? "Research done. Writing your 7-day strategy…" : status?.statusMessage || "Getting started…";
+                      const line = layingOut
+                        ? "Strategy written. Laying it out day by day…"
+                        : isReady
+                          ? "Research done. Writing your 7-day strategy…"
+                          : status?.statusMessage || "Getting started…";
                       return (
                         <span key={line} className="ll-swap block">
                           {line}
@@ -672,7 +819,7 @@ function IntelligencePageContent() {
                   />
                 </div>
                 <div className="mt-4">
-                  <ResearchProgress status={status?.status} writing={isReady} companyName={companyName} />
+                  <ResearchProgress status={status?.status} writing={isReady && !layingOut} layingOut={layingOut} companyName={companyName} />
                 </div>
               </div>
             </motion.div>
@@ -688,327 +835,124 @@ function IntelligencePageContent() {
           />
         )}
 
-        {/* ─── Conversational Stream / Initial Selection ─── */}
+        {/* ─── The plan, as tabs ─── */}
         {showConversation && status && (
-          <div className="flex-1 flex flex-col">
-          {/* Phones and tablets: one view at a time, switched here. The bar stays under the header while you scroll. */}
-          {status.searchIntel && (
-            <div className="lg:hidden sticky short:static top-14 z-20 -mx-4 sm:-mx-6 px-4 sm:px-6 pt-3 pb-2 bg-[#09090B]">
-              <div role="tablist" aria-label="What to show" className="grid grid-cols-2 gap-1 p-1 rounded-full bg-[#17171B]">
-                {VIEWS.map(([id, label]) => (
-                  <button
-                    key={id}
-                    type="button"
-                    role="tab"
-                    aria-selected={view === id}
-                    onClick={() => switchView(id)}
-                    className={`relative h-9 rounded-full text-[14px] font-medium transition-colors duration-200 cursor-pointer ${
-                      view === id ? "text-[#09090B]" : "text-[#B4B4BC] hover:text-[#F4F4F5]"
-                    }`}
-                  >
-                    {view === id && (
-                      <motion.span layoutId="analysis-view" transition={VIEW_SLIDE} className="absolute inset-0 rounded-full bg-[#F4F4F5]" aria-hidden="true" />
-                    )}
-                    <span className="relative">{label}</span>
-                  </button>
-                ))}
-              </div>
-            </div>
-          )}
-          <div className="flex-1 flex flex-col lg:flex-row gap-6 pt-2 lg:pt-4 pb-24 items-start">
-            <div className={`flex-1 flex-col w-full min-w-0 ${view === "intel" ? "hidden lg:flex" : "flex"}`}>
-            {!hasAnswer ? (
-              /* ─── First strategy failed: let the user retry ─── */
-              <div className="pt-16 pb-32 flex flex-col items-center text-center max-w-md mx-auto w-full">
-                <LoopyMascot size={72} className="mb-4" />
-                <h1 className="text-[22px] leading-tight font-semibold text-[#F4F4F5] mb-2">
-                  Your research on {companyName} is ready
-                </h1>
-                <p className="text-[15px] text-[#B4B4BC] mb-6 leading-relaxed">
-                  The 7-day strategy didn&apos;t come through. Try again, or ask your own question below.
-                </p>
-                <button type="button" onClick={() => handleAsk(sevenDayPrompt(companyName))} disabled={isAsking} className={PRIMARY_INLINE}>
-                  Write my 7-day strategy
-                  <ChevronRight className="w-4 h-4" aria-hidden="true" />
-                </button>
-              </div>
-            ) : (
-              /* ─── Conversation Stream ─── */
-              <div className="pt-6 pb-36 space-y-7">
-                {messages.map((msg, index) => {
-                  const lastAssistantIndex = messages.findLastIndex((m) => m.role === "assistant");
-                  const isUser = msg.role === "user";
-
-                  const autoLabel = isUser ? autoPromptLabel(msg.content) : null;
-                  // Keyed by position: the list only grows, and a question's id changes once the server saves it.
-                  const animateIn = baseCount === null || index >= baseCount;
-                  if (autoLabel) {
-                    return (
-                      <motion.div
-                        key={index}
-                        initial={animateIn ? { opacity: 0 } : false}
-                        animate={{ opacity: 1 }}
-                        transition={ARRIVE}
-                        className="flex items-center gap-3 pt-2 text-[13px] text-[#8B8B94]"
-                      >
-                        <div className="flex-1 h-px bg-[#1F1F24]" aria-hidden="true" />
-                        <span>
-                          Your {autoLabel} for {companyName}
-                        </span>
-                        <div className="flex-1 h-px bg-[#1F1F24]" aria-hidden="true" />
-                      </motion.div>
-                    );
-                  }
-
-                  if (isUser) {
-                    // A new question pops up from the question bar, from its bottom-right corner.
-                    return (
-                      <motion.div
-                        key={index}
-                        initial={animateIn ? { opacity: 0, y: 22, scale: 0.92 } : false}
-                        animate={{ opacity: 1, y: 0, scale: 1 }}
-                        transition={{ type: "spring", duration: 0.5, bounce: 0.28 }}
-                        style={{ transformOrigin: "100% 100%" }}
-                        className="flex justify-end pt-2"
-                      >
-                        <div className="bg-[#1C1C21] text-[#F4F4F5] rounded-2xl rounded-tr-md px-4 py-2.5 max-w-[85%] sm:max-w-[78%]">
-                          <p className="text-[15px] leading-relaxed font-normal whitespace-pre-wrap [overflow-wrap:anywhere]">
-                            {msg.content}
-                          </p>
-                        </div>
-                      </motion.div>
-                    );
-                  }
-
-                  // Assistant response
-                  const isLatest = index === lastAssistantIndex;
-
-                  return (
-                    <motion.div
-                      key={index}
-                      initial={animateIn ? { opacity: 0, y: 12 } : false}
-                      animate={{ opacity: 1, y: 0 }}
-                      transition={ARRIVE}
-                      className="pt-2 pb-6 border-b border-[#1C1C21] last:border-b-0 space-y-3"
-                    >
-                      {/* Advisor badge & timestamp */}
-                      <div className="flex items-center justify-between text-[12px] text-[#B4B4BC]">
-                        <div className="flex items-center gap-2">
-                          <LoopyMascot size={22} mood={animateIn ? "cheer" : "still"} />
-                          <span className="font-semibold text-[#F4F4F5] text-[14px]">Loopy</span>
-                        </div>
-                        <div className="flex items-center gap-1">
-                          {msg.timestamp && (
-                            <span className="text-[12px] text-[#8B8B94] tabular-nums mr-1">
-                              {new Date(msg.timestamp).toLocaleTimeString([], {
-                                hour: "2-digit",
-                                minute: "2-digit",
-                              })}
-                            </span>
-                          )}
-                          <Tip label="Copy answer">
-                            <button
-                              type="button"
-                              onClick={() => copyAnswer(msg.content, index)}
-                              aria-label={copiedIndex === index ? "Copied" : "Copy answer"}
-                              className="w-8 h-8 rounded-full flex items-center justify-center text-[#8B8B94] hover:text-[#F4F4F5] hover:bg-[#1C1C21] active:scale-90 transition cursor-pointer"
-                            >
-                              {copiedIndex === index ? <MiniTick size={16} /> : <Copy className="w-3.5 h-3.5" aria-hidden="true" />}
-                            </button>
-                          </Tip>
-                        </div>
-                      </div>
-
-                      {/* Main Markdown Content */}
-                      <div className="pl-0 sm:pl-7">
-                        {isLatest && (
-                          <LoopyTip key={msg.id || index} content={msg.content} seed={msg.id || String(index)} />
-                        )}
-                        <MarkdownContent
-                          content={msg.content}
-                          animate={msg.id === latestStreamingMsgId}
-                        />
-
-                        {/* What this is based on + sources: folded into one row until opened */}
-                        {((msg.evidence?.length ?? 0) > 0 || (msg.sources?.length ?? 0) > 0) && (() => {
-                          const key = msg.id || String(index);
-                          const open = Boolean(basisOpen[key]);
-                          const count = (msg.evidence?.length ?? 0) + (msg.sources?.length ?? 0);
-                          return (
-                            <div className="mt-5 pt-4 border-t border-[#1F1F24]">
-                              <button
-                                type="button"
-                                onClick={() => setBasisOpen((b) => ({ ...b, [key]: !b[key] }))}
-                                aria-expanded={open}
-                                className="w-full flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 text-left cursor-pointer group"
-                              >
-                                <span className="inline-flex items-center gap-1.5 text-[14px] text-[#D4D4D8] font-medium group-hover:text-[#F4F4F5] transition-colors">
-                                  What this is based on
-                                  <span className="text-[#8B8B94] font-normal tabular-nums">({count})</span>
-                                  <ChevronDown className={`w-4 h-4 text-[#8B8B94] transition-transform duration-200 ${open ? "rotate-180" : ""}`} aria-hidden="true" />
-                                </span>
-                                {msg.researchStatus === "success" && (
-                                  <span className="text-[12px] text-[#8B8B94]">Checked against live web research</span>
-                                )}
-                              </button>
-                              <AnimatePresence initial={false}>
-                                {open && (
-                                  <motion.div
-                                    initial={{ height: 0, opacity: 0 }}
-                                    animate={{ height: "auto", opacity: 1 }}
-                                    exit={{ height: 0, opacity: 0 }}
-                                    transition={{ duration: 0.26, ease: [0.22, 1, 0.36, 1] }}
-                                    className="overflow-hidden"
-                                  >
-                                    {msg.evidence && msg.evidence.length > 0 && (
-                                      <div className="pt-2.5">
-                                        <div className="space-y-2">
-                                          {msg.evidence.map((ev, ei) => (
-                                            <div key={ei} className="bg-[#111114] rounded-[14px] px-4 py-3 text-[13px] space-y-1 [overflow-wrap:anywhere]">
-                                              <p className="text-[#D4D4D8] leading-relaxed">{ev.insight}</p>
-                                              {ev.url ? (
-                                                <div className="flex items-center gap-1 min-w-0 text-[12px] text-[#8B8B94]">
-                                                  <span className="shrink-0">Source:</span>
-                                                  <a
-                                                    href={ev.url}
-                                                    target="_blank"
-                                                    rel="noopener noreferrer"
-                                                    className="text-[#B4B4BC] hover:text-[#F4F4F5] underline underline-offset-2 truncate flex items-center gap-1 max-w-[90%]"
-                                                    title={ev.url}
-                                                  >
-                                                    <span className="truncate">{ev.source || ev.url}</span>
-                                                    <ExternalLink className="w-3 h-3 shrink-0 opacity-70" aria-hidden="true" />
-                                                  </a>
-                                                </div>
-                                              ) : (
-                                                <div className="text-[12px] text-[#8B8B94]">
-                                                  <span>Source: {ev.source}</span>
-                                                </div>
-                                              )}
-                                            </div>
-                                          ))}
-                                        </div>
-                                      </div>
-                                    )}
-                                    {msg.sources && msg.sources.length > 0 && (
-                                      <div className="mt-4">
-                                        <span className="text-[14px] text-[#D4D4D8] font-medium block mb-2">Sources</span>
-                                        <div className="flex flex-wrap gap-1.5">
-                                          {msg.sources.map((s, si) => (
-                                            <a
-                                              key={si}
-                                              href={s.url}
-                                              target="_blank"
-                                              rel="noopener noreferrer"
-                                              className="inline-flex items-center gap-1.5 h-8 px-3 rounded-full bg-[#1C1C21] hover:bg-[#232329] text-[13px] text-[#B4B4BC] hover:text-[#F4F4F5] transition-colors max-w-full sm:max-w-[280px]"
-                                              title={`${s.title} · ${s.url}`}
-                                            >
-                                              <span className="truncate">{s.title || s.source}</span>
-                                              <ExternalLink className="w-3 h-3 shrink-0 opacity-60" aria-hidden="true" />
-                                            </a>
-                                          ))}
-                                        </div>
-                                      </div>
-                                    )}
-                                  </motion.div>
-                                )}
-                              </AnimatePresence>
-                            </div>
-                          );
-                        })()}
-
-                        {/* Mind map, PDF download + suggested next questions */}
-                        <div className="mt-5 space-y-3">
-                          <div className="flex flex-wrap gap-2">
-                            <button type="button" onClick={() => setMindMapIndex(index)} className={`group ${SECONDARY_INLINE}`}>
-                              <Network className="w-4 h-4 text-[#B4B4BC] transition-transform duration-200 group-hover:scale-115" aria-hidden="true" />
-                              See it as a mind map
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => downloadPdf(index)}
-                              disabled={pdfIndex !== null}
-                              aria-busy={pdfIndex === index}
-                              className={`group ${SECONDARY_INLINE} disabled:opacity-60 disabled:cursor-progress`}
-                            >
-                              {pdfIndex === index ? (
-                                <span className="w-4 h-4 border-2 border-[#B4B4BC] border-t-transparent rounded-full animate-spin" aria-hidden="true" />
-                              ) : pdfDoneIndex === index ? (
-                                <MiniTick size={16} />
-                              ) : (
-                                <Download className="w-4 h-4 text-[#B4B4BC] transition-transform duration-200 group-hover:translate-y-[2px]" aria-hidden="true" />
-                              )}
-                              <span
-                                key={pdfIndex === index ? "busy" : pdfDoneIndex === index ? "done" : "idle"}
-                                className={`ll-swap ${pdfDoneIndex === index ? "text-[#34D399]" : ""}`}
-                              >
-                                {pdfIndex === index ? "Making your PDF…" : pdfDoneIndex === index ? "Downloaded" : "Download PDF"}
-                              </span>
-                            </button>
-                          </div>
-
-                          {isLatest && (
-                            <div>
-                              <span className="block text-[14px] text-[#D4D4D8] font-medium mb-2">Ask Loopy next</span>
-                              <div className="flex flex-wrap gap-2">
-                                {suggestionsFor(msg, companyName, has14Day).map((fq, fi) => (
-                                  <button
-                                    key={fi}
-                                    onClick={() => handleAsk(fq.prompt)}
-                                    disabled={isAsking}
-                                    style={{ "--d": `${0.2 + fi * 0.05}s` } as React.CSSProperties}
-                                    className={`group ll-rise text-[13px] min-h-9 px-3.5 py-1.5 rounded-full active:scale-[0.98] disabled:opacity-50 disabled:cursor-not-allowed transition flex items-center gap-1 cursor-pointer text-left ${
-                                      fq.primary
-                                        ? "bg-[#F4F4F5] text-[#09090B] font-semibold hover:bg-white"
-                                        : "bg-[#1C1C21] hover:bg-[#232329] text-[#D4D4D8] hover:text-[#F4F4F5]"
-                                    }`}
-                                  >
-                                    <span>{fq.label}</span>
-                                    <ChevronRight
-                                      className="w-3.5 h-3.5 opacity-50 shrink-0 transition-transform duration-200 group-hover:translate-x-[3px] group-disabled:translate-x-0"
-                                      aria-hidden="true"
-                                    />
-                                  </button>
-                                ))}
-                              </div>
-                            </div>
-                          )}
-                        </div>
-                      </div>
-                    </motion.div>
-                  );
-                })}
-
-                {/* Thinking indicator */}
-                {isAsking && (
-                  <motion.div
-                    initial={{ opacity: 0, y: 4 }}
-                    animate={{ opacity: 1, y: 0 }}
-                    className="flex items-center gap-3 py-3 text-[#B4B4BC]"
-                  >
-                    <LoopyMascot size={32} mood="float" />
-                    <LatticeLoader label="Loopy is working on your answer" pattern="orbit" fontSize={14} />
-                  </motion.div>
+          <div className="flex-1 flex flex-col pb-40">
+            {/* Title row: the business, how far through the plan, and its actions */}
+            <div className="pt-6 sm:pt-8 flex flex-wrap items-end justify-between gap-x-6 gap-y-3">
+              <div className="min-w-0">
+                <h1 className="text-[24px] leading-tight font-semibold tracking-[-0.02em] text-[#F4F4F5] [overflow-wrap:anywhere]">{companyName}</h1>
+                {subline && (
+                  <p key={subline} className="ll-swap mt-1 text-[15px] leading-snug text-[#B4B4BC]">
+                    {subline}
+                  </p>
                 )}
-
-                <div ref={bottomRef} className="scroll-mb-36" />
               </div>
-            )}
+              <div className="flex flex-wrap items-center gap-2">
+                {selected && (
+                  <button
+                    type="button"
+                    onClick={() => downloadPdf(selected.index)}
+                    disabled={pdfIndex !== null}
+                    aria-busy={pdfIndex === selected.index}
+                    className={`group ${SECONDARY_INLINE} h-9 disabled:opacity-60 disabled:cursor-progress`}
+                  >
+                    {pdfIndex === selected.index ? (
+                      <span className="w-4 h-4 border-2 border-[#B4B4BC] border-t-transparent rounded-full animate-spin" aria-hidden="true" />
+                    ) : pdfDoneIndex === selected.index ? (
+                      <MiniTick size={16} />
+                    ) : (
+                      <Download className="w-4 h-4 text-[#B4B4BC] transition-transform duration-200 group-hover:translate-y-[2px]" aria-hidden="true" />
+                    )}
+                    <span key={pdfIndex === selected.index ? "busy" : pdfDoneIndex === selected.index ? "done" : "idle"} className="ll-swap">
+                      {pdfIndex === selected.index ? "Making your PDF…" : pdfDoneIndex === selected.index ? "Downloaded" : "Download PDF"}
+                    </span>
+                  </button>
+                )}
+              </div>
             </div>
 
-            {/* Right Column: Search Intel, built from stored research (no new searches) */}
-            {status.searchIntel && (
-              <IntelligenceSidebar
-                intel={status.searchIntel}
-                companyName={companyName}
-                sessionId={sessionId}
-                onAsk={(q) => handleAsk(q)}
-                isAsking={isAsking}
-                onUnlock={() => askToLogIn("intel")}
-                hiddenBelowLg={view === "chat"}
-              />
-            )}
-          </div>
+            {/* Tabs: they stay under the header while you scroll */}
+            <div ref={tabsRef} className="sticky short:static top-14 z-20 -mx-4 sm:-mx-6 px-4 sm:px-6 mt-5 bg-[#09090B] border-b border-[#1C1C21]">
+              <AnalysisTabs tab={tab} onChange={switchTab} />
+            </div>
+
+            <div role="tabpanel" id={`panel-${tab}`} aria-labelledby={`tab-${tab}`} className="pt-6">
+              <motion.div key={tab} initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.26, ease: EASE_OUT }}>
+                {tab === "strategy" &&
+                  (selected && plan ? (
+                    <StrategyTab
+                      key={selected.message.id}
+                      strategy={selected}
+                      plan={plan}
+                      planState={planState[selected.message.id]}
+                      onRetryPlan={() => layOut(selected.message.id)}
+                      onToggleDay={(day, done) => toggleDay(selected.message.id, day, done)}
+                      scripts={selected.message.scripts}
+                      onOpenScript={openScript}
+                      onAskAbout={askAbout}
+                      focus={strategyFocus}
+                    >
+                      {thread("strategy")}
+                    </StrategyTab>
+                  ) : (
+                    <>
+                      {noStrategyYet}
+                      {thread("strategy")}
+                    </>
+                  ))}
+
+                {tab === "content" &&
+                  (selected && plan ? (
+                    <ContentTab
+                      key={selected.message.id}
+                      strategy={selected}
+                      plan={plan}
+                      onWriteScripts={() => writeScripts(selected.message.id)}
+                      focus={contentFocus}
+                      onAskAbout={askAbout}
+                      onOpenTool={setContentTool}
+                      onOpenDay={openDay}
+                    >
+                      {thread("content", scripts.length === 0)}
+                    </ContentTab>
+                  ) : (
+                    <p className="py-16 text-center text-[15px] text-[#B4B4BC]">Your scripts come once your strategy is written.</p>
+                  ))}
+
+                {tab === "mindmap" &&
+                  (mindMap ? (
+                    <>
+                      <MindMapView key={selected?.message.id} data={mindMap} onOpenLink={openLink} />
+                      {thread("mindmap")}
+                    </>
+                  ) : (
+                    <p className="py-16 text-center text-[15px] text-[#B4B4BC]">The mind map comes once your strategy is written.</p>
+                  ))}
+
+                {tab === "research" && (
+                  <>
+                    {status.searchIntel ? (
+                      <IntelligenceSidebar
+                        variant="tab"
+                        intel={status.searchIntel}
+                        companyName={companyName}
+                        sessionId={sessionId}
+                        onAsk={(q) => handleAsk(q, "research")}
+                        isAsking={isAsking}
+                        onUnlock={() => askToLogIn("intel")}
+                      />
+                    ) : (
+                      <section className="rounded-[20px] bg-[#111114] p-6">
+                        <h2 className="text-[16px] font-semibold text-[#F4F4F5]">Search intel</h2>
+                        <p className="mt-1 text-[14px] text-[#B4B4BC]">This analysis was made before Loop Launch saved its Google research, so there&apos;s nothing to show here.</p>
+                      </section>
+                    )}
+                    {thread("research")}
+                  </>
+                )}
+              </motion.div>
+            </div>
           </div>
         )}
 
@@ -1036,111 +980,122 @@ function IntelligencePageContent() {
       </main>
       </div>
 
-      {/* ─── Sticky Bottom Question Input Bar ─── */}
+      {/* ─── The open tab's question bar, fixed at the bottom ─── */}
       {showConversation && (
-        <div
-          className={`ll-bar-in fixed bottom-0 left-0 right-0 z-30 bg-[#09090B] border-t border-[#1C1C21] px-4 py-3 transition-[left] duration-300 ease-out ${
-            menuDocked ? "xl:left-[272px]" : ""
-          }`}
-        >
+        <div className={`fixed bottom-0 left-0 right-0 z-30 transition-[left] duration-300 ease-out ${menuDocked ? "xl:left-[272px]" : ""}`}>
           <PlanReady
             show={planReady}
             title={`Your plan for ${companyName} is ready`}
-            detail={strategyDay1 ? `Day 1: ${strategyDay1}` : undefined}
+            detail={firstDay ? `Day 1: ${firstDay.task}` : undefined}
             onDone={hidePlanReady}
           />
-          <div className="max-w-3xl mx-auto w-full">
-            {error && (
-              <div role="alert" className="mb-2 pl-3.5 pr-1.5 py-1.5 rounded-xl bg-[#1C1C21] text-[13px] text-[#F87171] flex items-center justify-between gap-2">
-                <span>{error}</span>
-                <button
-                  type="button"
-                  onClick={() => setError("")}
-                  aria-label="Dismiss"
-                  className="shrink-0 w-7 h-7 rounded-full flex items-center justify-center text-[#B4B4BC] hover:text-white hover:bg-[#2A2A30] transition-colors cursor-pointer"
-                >
-                  <X className="w-4 h-4" />
-                </button>
-              </div>
-            )}
+          <AnimatePresence initial={false}>
+            {barVisible && (
+              <motion.div
+                key="bar"
+                initial={{ y: "100%" }}
+                animate={{ y: 0 }}
+                exit={{ y: "100%" }}
+                transition={{ type: "spring", stiffness: 380, damping: 36 }}
+                className="bg-[#09090B] border-t border-[#1C1C21] px-4 py-3"
+              >
+                <div className="max-w-3xl mx-auto w-full">
+                  {error && (
+                    <div role="alert" className="mb-2 pl-3.5 pr-1.5 py-1.5 rounded-xl bg-[#1C1C21] text-[13px] text-[#F87171] flex items-center justify-between gap-2">
+                      <span>{error}</span>
+                      <button
+                        type="button"
+                        onClick={() => setError("")}
+                        aria-label="Dismiss"
+                        className="shrink-0 w-7 h-7 rounded-full flex items-center justify-center text-[#B4B4BC] hover:text-white hover:bg-[#2A2A30] transition-colors cursor-pointer"
+                      >
+                        <X className="w-4 h-4" />
+                      </button>
+                    </div>
+                  )}
 
-            {chatLocked ? (
-              <>
-                <button
-                  type="button"
-                  onClick={() => askToLogIn("chat")}
-                  className="w-full flex items-center gap-3 bg-[#1C1C21] hover:bg-[#232329] rounded-2xl pl-4 pr-2 py-2 text-left transition-colors cursor-pointer"
-                >
-                  <Lock className="w-4 h-4 text-[#B4B4BC] shrink-0" aria-hidden="true" />
-                  <span className="flex-1 text-[14px] text-[#B4B4BC]">Log in to ask Loopy follow-up questions</span>
-                  <span className="shrink-0 inline-flex items-center h-8 px-4 rounded-full bg-[#F4F4F5] text-[#09090B] text-[13px] font-semibold">
-                    Log in
-                  </span>
-                </button>
-                <p className="text-[12px] text-[#8B8B94] mt-1.5 px-1 text-center sm:text-left">
-                  Logging in also shows the search intel and saves this analysis to your History.
-                </p>
-              </>
-            ) : (
-              <>
-                <div className="relative flex items-end bg-[#1C1C21] border border-[#2E2E35] hover:border-[#3F3F48] focus-within:border-[#8B5CF6] rounded-2xl transition-colors">
-                  <textarea
-                    ref={inputRef}
-                    rows={1}
-                    value={question}
-                    onChange={handleTextareaInput}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter" && !e.shiftKey) {
-                        e.preventDefault();
-                        handleAsk();
-                      }
-                    }}
-                    aria-label={`Ask Loopy about ${companyName}`}
-                    placeholder="Ask Loopy about this analysis…"
-                    disabled={isAsking}
-                    className="w-full bg-transparent text-[#F4F4F5] text-[15px] pointer-coarse:text-[16px] placeholder:text-[#8B8B94] px-4 py-3 pr-14 resize-none overflow-y-hidden focus:outline-none min-h-[48px] max-h-[180px] leading-relaxed"
-                  />
+                  {chatLocked ? (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => askToLogIn("chat")}
+                        className="w-full flex items-center gap-3 bg-[#1C1C21] hover:bg-[#232329] rounded-2xl pl-4 pr-2 py-2 text-left transition-colors cursor-pointer"
+                      >
+                        <Lock className="w-4 h-4 text-[#B4B4BC] shrink-0" aria-hidden="true" />
+                        <span className="flex-1 text-[14px] text-[#B4B4BC]">Log in to ask Loopy follow-up questions</span>
+                        <span className="shrink-0 inline-flex items-center h-8 px-4 rounded-full bg-[#F4F4F5] text-[#09090B] text-[13px] font-semibold">
+                          Log in
+                        </span>
+                      </button>
+                      <p className="text-[12px] text-[#8B8B94] mt-1.5 px-1 text-center sm:text-left">
+                        Logging in also shows the search intel and saves this analysis to your History.
+                      </p>
+                    </>
+                  ) : (
+                    <>
+                      <div className="relative flex items-end bg-[#1C1C21] border border-[#2E2E35] hover:border-[#3F3F48] focus-within:border-[#8B5CF6] rounded-2xl transition-colors">
+                        <textarea
+                          ref={inputRef}
+                          rows={1}
+                          value={drafts[tab]}
+                          onChange={handleTextareaInput}
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter" && !e.shiftKey) {
+                              e.preventDefault();
+                              handleAsk();
+                            }
+                          }}
+                          aria-label={ASK_PLACEHOLDER[tab].replace("…", "")}
+                          placeholder={ASK_PLACEHOLDER[tab]}
+                          disabled={isAsking}
+                          className="w-full bg-transparent text-[#F4F4F5] text-[15px] pointer-coarse:text-[16px] placeholder:text-[#8B8B94] px-4 py-3 pr-14 resize-none overflow-y-hidden focus:outline-none min-h-[48px] max-h-[180px] leading-relaxed"
+                        />
 
-                  {/* React Bits SlingButton: tap to send, or pull it back like a slingshot and let go */}
-                  <span className="absolute right-1 bottom-1 flex">
-                    <SlingButton
-                      onSend={() => handleAsk()}
-                      disabled={!question.trim() || isAsking}
-                      ariaLabel="Send"
-                      size={40}
-                      gap={0}
-                      strokeWidth={2}
-                      padColor="#F4F4F5"
-                      iconColor="#09090B"
-                      accentColor="#8B5CF6"
-                      wellColor="#1C1C21"
-                      bandColor="#52525B"
-                      particles={10}
-                      fireKey={sendCount}
-                    />
-                  </span>
+                        {/* React Bits SlingButton: tap to send, or pull it back like a slingshot and let go */}
+                        <span className="absolute right-1 bottom-1 flex">
+                          <SlingButton
+                            onSend={() => handleAsk()}
+                            disabled={!drafts[tab].trim() || isAsking}
+                            ariaLabel="Send"
+                            size={40}
+                            gap={0}
+                            strokeWidth={2}
+                            padColor="#F4F4F5"
+                            iconColor="#09090B"
+                            accentColor="#8B5CF6"
+                            wellColor="#1C1C21"
+                            bandColor="#52525B"
+                            particles={10}
+                            fireKey={sendCount}
+                          />
+                        </span>
+                      </div>
+
+                      <p className="pointer-coarse:hidden text-[12px] text-[#8B8B94] mt-1.5 px-1 text-center sm:text-left">
+                        Press Enter to send, Shift + Enter for a new line
+                      </p>
+                    </>
+                  )}
                 </div>
-
-                <p className="pointer-coarse:hidden text-[12px] text-[#8B8B94] mt-1.5 px-1 text-center sm:text-left">Press Enter to send, Shift + Enter for a new line</p>
-              </>
+              </motion.div>
             )}
-          </div>
+          </AnimatePresence>
         </div>
       )}
 
       <LoginPrompt
-        open={loginOpen || resultsPromptOpen}
+        open={loginOpen || (isReady && locked && !resultsPromptDismissed)}
         onClose={closeLogin}
         next={`/intelligence?session=${sessionId}`}
         title={
-          resultsPromptOpen || loginReason === "results"
+          (isReady && locked && !resultsPromptDismissed) || loginReason === "results"
             ? "Log in to see your results"
             : loginReason === "intel"
               ? "Log in to see the search intel"
               : "Log in to keep chatting"
         }
         description={
-          resultsPromptOpen || loginReason === "results"
+          (isReady && locked && !resultsPromptDismissed) || loginReason === "results"
             ? `Your analysis of ${companyName} is ready. Log in to see your 7-day strategy and everything Loopy found. It's saved to your History too.`
             : loginReason === "intel"
               ? `See what ${possessive(companyName)} buyers ask Google, the ads running in this market, and who you're up against.`
@@ -1151,20 +1106,14 @@ function IntelligencePageContent() {
       <ContentTools
         tool={contentTool}
         onToolChange={setContentTool}
-        onClose={closeContent}
+        onClose={() => setContentTool(null)}
         sessionId={sessionId}
         companyName={companyName}
-        onAsk={(prompt) => handleAsk(prompt)}
+        onAsk={(prompt) => {
+          switchTab("content");
+          handleAsk(prompt, "content");
+        }}
       />
-
-      {mindMapData && (
-        <MindMapDialog
-          key={mindMapIndex ?? "closed"}
-          open={Boolean(mindMapMsg)}
-          onClose={() => setMindMapIndex(null)}
-          data={mindMapData}
-        />
-      )}
     </div>
     </PageTransition>
     </MotionConfig>

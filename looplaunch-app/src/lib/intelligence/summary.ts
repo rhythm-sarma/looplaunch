@@ -18,6 +18,7 @@ export interface SessionSummary {
 /** Built-in prompts the app sends by itself; they aren't questions the user asked. */
 const AUTO_PROMPT_PREFIXES = [
   "Build a prioritized 7-Day execution strategy for",
+  // Retired on 2026-12-09 (Loop Launch only writes 7-day strategies); older analyses still have it.
   "Build a comprehensive 14-Day marketing and growth strategy for",
 ];
 

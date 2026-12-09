@@ -514,6 +514,61 @@ export type PipelineStatus =
   | "ready"
   | "error";
 
+/** The tabs of an analysis. Follow-up questions are asked from one of them and listed under it. */
+export type AnalysisSection = "strategy" | "content" | "mindmap" | "research";
+
+/** One day of a plan, laid out for the Strategy tab. */
+export interface PlanDay {
+  /** "MON" … "SUN" */
+  day: string;
+  /** The day's line from the strategy's "7 DAYS" section, word for word (the daily emails send the same line) */
+  task: string;
+  /** Two to five words for the week strip */
+  title: string;
+  /** About how long the day takes */
+  minutes?: number;
+  /** How to do it, in order */
+  steps: string[];
+  /** Why the day matters for this business */
+  why?: string;
+}
+
+/** A strategy laid out for the Strategy and Mind map tabs (src/lib/intelligence/plan.ts). */
+export interface StrategyPlan {
+  bigIdea?: { line: string; detail?: string };
+  /** The one number to grow */
+  northStar?: { metric: string; how?: string };
+  /** The result that says it's time to change course */
+  killSignal?: { signal: string; action?: string };
+  days: PlanDay[];
+  stop: string[];
+  start: string[];
+  /** Positioning, audience, channels and the like */
+  sections: { title: string; body: string }[];
+  /** "ai": written by Loopy from the strategy; "parsed": read straight from the strategy's text */
+  source: "ai" | "parsed";
+}
+
+/** A ready-to-film short video for the Content tab. */
+export interface VideoScript {
+  id: string;
+  /** "Reel", "Short", "TikTok" */
+  format: string;
+  /** "About 25 seconds" */
+  length: string;
+  title: string;
+  /** The first words, said or shown in the first 3 seconds */
+  hook: string;
+  /** What's on screen in those 3 seconds */
+  openingShot: string;
+  say: string;
+  film: string;
+  onScreenText: string;
+  cta: string;
+  /** The plan day it belongs to (1 = Monday), when it belongs to one */
+  day?: number;
+}
+
 export interface ChatMessage {
   id: string;
   role: "user" | "assistant";
@@ -525,6 +580,14 @@ export interface ChatMessage {
   followUpQuestions?: string[];
   queryIntent?: string;
   researchStatus?: "success" | "no_results" | "failed" | "unconfigured";
+  /** The tab a follow-up was asked from. Untagged follow-ups (asked before the tabs) belong to Strategy. */
+  section?: AnalysisSection;
+  /** On a strategy answer: the strategy laid out for the tabs */
+  plan?: StrategyPlan;
+  /** On a strategy answer: its scripts, once the founder has asked for them */
+  scripts?: VideoScript[];
+  /** On a strategy answer: the days ticked off (0 = Monday) */
+  doneDays?: number[];
 }
 
 export interface IntelligenceSession {
@@ -555,6 +618,8 @@ export interface StrategicQuestion {
   sessionId: string;
   question: string;
   history?: { role: "user" | "assistant"; content: string }[];
+  /** The tab the question was asked from (default: strategy) */
+  section?: AnalysisSection;
 }
 
 export interface StrategicEvidence {

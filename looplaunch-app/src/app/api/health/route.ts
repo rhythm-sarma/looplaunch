@@ -1,9 +1,23 @@
+/**
+ * GET /api/health
+ *
+ * For anyone: {"status":"up"}, with no outside calls (an uptime monitor can poll it freely).
+ * For a signed-in team member: the full report, which pings Gemini and runs a Tavily search,
+ * so strangers can't spend those credits or read the setup.
+ */
+
 import { NextResponse } from "next/server";
 import { checkSupabaseConnection } from "@/lib/db/supabase";
 import { GoogleGenerativeAI } from "@google/generative-ai";
 import { tavily } from "@tavily/core";
+import { getSignedInClaims } from "@/lib/auth/supabase-server";
+import { isTeamEmail } from "@/lib/auth/team";
+import { FALLBACK_MODEL, MAIN_MODEL, isBusyError } from "@/lib/ai/model-fallback";
 
 export async function GET() {
+  if (!isTeamEmail((await getSignedInClaims())?.email)) {
+    return NextResponse.json({ status: "up" });
+  }
   const results: Record<string, unknown> = {};
 
   // 1. Check Supabase
@@ -28,19 +42,19 @@ export async function GET() {
       message: "GEMINI_API_KEY is not set",
     };
   } else {
+    const genAI = new GoogleGenerativeAI(geminiKey);
+    const ping = async (model: string) => Boolean((await genAI.getGenerativeModel({ model }).generateContent("ping")).response.text());
     try {
-      const genAI = new GoogleGenerativeAI(geminiKey);
-      const model = genAI.getGenerativeModel({ model: "gemini-3.5-flash-lite" });
-      const ping = await model.generateContent("ping");
       results.gemini = {
-        status: ping.response.text() ? "ok" : "error",
-        message: "Gemini 3.5 Flash Lite is connected and responding",
+        status: (await ping(MAIN_MODEL)) ? "ok" : "error",
+        message: `${MAIN_MODEL} is connected and responding`,
       };
     } catch (err) {
-      results.gemini = {
-        status: "error",
-        message: err instanceof Error ? err.message : String(err),
-      };
+      // While Google says flash-lite is busy, the web app answers with the fallback model.
+      const fallbackOk = isBusyError(err) && (await ping(FALLBACK_MODEL).catch(() => false));
+      results.gemini = fallbackOk
+        ? { status: "ok", message: `${MAIN_MODEL} is busy at Google; answers are using ${FALLBACK_MODEL}` }
+        : { status: "error", message: err instanceof Error ? err.message : String(err) };
     }
   }
 

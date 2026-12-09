@@ -21,7 +21,7 @@ import { SIDEBAR_WIDTH, WIDE_QUERY, useIsWide, useMenuDocked } from "./menu-dock
 export interface StrategyAnswer {
   /** Index of the answer in the conversation */
   index: number;
-  /** "7-day strategy", "14-day strategy" */
+  /** "7-day strategy" (or "strategy" for an older analysis) */
   label: string;
 }
 

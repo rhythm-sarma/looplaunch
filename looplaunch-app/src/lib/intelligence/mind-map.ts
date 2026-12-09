@@ -3,11 +3,16 @@
  * short point. Used by the mind map dialog (components/intelligence/MindMap.tsx) and the PDF.
  */
 
+/** Where an opened point can take you on the analysis page. */
+export type MindMapLink = { tab: "strategy"; day: number } | { tab: "strategy"; section: number } | { tab: "content"; script: string };
+
 export interface MindMapLeaf {
   /** Short, scannable label */
   label: string;
   /** Full text, shown when the point is opened */
   detail?: string;
+  /** Maps built from a laid-out plan link each point to its place in the other tabs */
+  link?: MindMapLink;
 }
 
 export interface MindMapBranch {

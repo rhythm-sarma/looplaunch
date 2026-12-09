@@ -28,6 +28,10 @@ export const LIMITS = {
   quickAnswer: { max: 60, windowMs: 10 * MINUTE },
   /** The ☰ menu's content tools (6 searches when an analysis doesn't have them yet) */
   content: { max: 15, windowMs: HOUR },
+  /** Laying a strategy out for the tabs, or writing its scripts: one AI call each */
+  plan: { max: 20, windowMs: HOUR },
+  /** Ticking a day off: no AI, just a save */
+  planTick: { max: 120, windowMs: 10 * MINUTE },
   /** A pitch deck upload (read on the server) */
   deck: { max: 15, windowMs: HOUR },
   /** Starting daily emails or sending a test agenda: each sends an email */

@@ -20,6 +20,8 @@ interface IntelligenceSidebarProps {
   onUnlock?: () => void;
   /** Below desktop width the page shows the conversation or this panel, not both: true while it's the conversation's turn. */
   hiddenBelowLg?: boolean;
+  /** "column": a sticky column beside other content; "tab": the whole Research tab, full width, scrolling with the page */
+  variant?: "column" | "tab";
 }
 
 type Tab = "questions" | "ads" | "competitors";
@@ -176,7 +178,17 @@ function SearchAdCard({ ad }: { ad: KeywordAdResult }) {
   );
 }
 
-export function IntelligenceSidebar({ intel, companyName, sessionId, onAsk, isAsking = false, onUnlock, hiddenBelowLg = false }: IntelligenceSidebarProps) {
+export function IntelligenceSidebar({
+  intel,
+  companyName,
+  sessionId,
+  onAsk,
+  isAsking = false,
+  onUnlock,
+  hiddenBelowLg = false,
+  variant = "column",
+}: IntelligenceSidebarProps) {
+  const inTab = variant === "tab";
   const [tab, setTab] = useState<Tab>("questions");
   const listRef = useRef<HTMLDivElement>(null);
   const [openQuestion, setOpenQuestion] = useState<string | null>(null);
@@ -351,26 +363,31 @@ export function IntelligenceSidebar({ intel, companyName, sessionId, onAsk, isAs
   return (
     <MotionConfig reducedMotion="user">
     <aside
-      className={`w-full lg:w-84 xl:w-96 shrink-0 flex-col rounded-[20px] bg-[#111114] overflow-hidden [overflow-wrap:anywhere] lg:sticky lg:top-20 lg:max-h-[calc(100dvh-6rem)] ${
-        hiddenBelowLg ? "hidden lg:flex" : "flex"
-      }`}
+      className={
+        inTab
+          ? // The Research tab: the title and the three counts on the left, the list beside them at a readable width
+            "w-full flex flex-col lg:grid lg:grid-cols-[272px_minmax(0,1fr)] rounded-[20px] bg-[#111114] overflow-hidden [overflow-wrap:anywhere]"
+          : `w-full lg:w-84 xl:w-96 shrink-0 flex-col rounded-[20px] bg-[#111114] overflow-hidden [overflow-wrap:anywhere] lg:sticky lg:top-20 lg:max-h-[calc(100dvh-6rem)] ${
+              hiddenBelowLg ? "hidden lg:flex" : "flex"
+            }`
+      }
     >
       {/* Header */}
-      <div className="px-4 pt-4 pb-3">
-        <div className="flex items-center justify-between gap-2">
-          <h2 className="text-[15px] font-semibold text-[#F4F4F5]">Search intel</h2>
+      <div className={inTab ? "px-5 sm:px-6 pt-5 pb-3 lg:pb-6 lg:border-r lg:border-[#1C1C21]" : "px-4 pt-4 pb-3"}>
+        <div className={inTab ? "flex flex-wrap items-center justify-between gap-2 lg:flex-col lg:items-start lg:gap-1" : "flex items-center justify-between gap-2"}>
+          <h2 className={`font-semibold text-[#F4F4F5] ${inTab ? "text-[16px]" : "text-[15px]"}`}>Search intel</h2>
           <span className="flex items-center gap-1.5 text-[12px] text-[#B4B4BC] min-w-0">
             <span className="w-1.5 h-1.5 rounded-full shrink-0" style={{ background: status.dot }} />
             <span className="truncate">{status.label}</span>
           </span>
         </div>
-        <p className="text-[13px] text-[#B4B4BC] mt-0.5 leading-snug">
+        <p className={`text-[#B4B4BC] leading-snug ${inTab ? "text-[14px] mt-1 lg:mt-3" : "text-[13px] mt-0.5"}`}>
           What {possessive(companyName)} buyers search, and who&apos;s competing for them
           {intel.market ? ` on Google ${intel.market.searchLocation.split(",")[0]}` : ""}.
         </p>
 
         {/* Tabs as stat tiles; each number is the length of the list behind it. The white tile slides to the one picked. */}
-        <div className="grid grid-cols-3 gap-1.5 mt-3" role="tablist" aria-label="Search intel">
+        <div className={`grid grid-cols-3 gap-1.5 mt-3 ${inTab ? "max-w-xl lg:grid-cols-1 lg:gap-2 lg:mt-5" : ""}`} role="tablist" aria-label="Search intel">
           {tabs.map((t) => {
             const active = !intel.locked && tab === t.id;
             return (
@@ -384,14 +401,14 @@ export function IntelligenceSidebar({ intel, companyName, sessionId, onAsk, isAs
                   listRef.current?.scrollTo({ top: 0 });
                 }}
                 className={`relative rounded-xl px-2.5 py-2 text-left transition-colors duration-200 active:scale-[0.97] cursor-pointer ${
-                  active ? "text-[#09090B]" : "bg-[#1C1C21] text-[#B4B4BC] hover:bg-[#232329] hover:text-[#F4F4F5]"
-                }`}
+                  inTab ? "lg:flex lg:items-baseline lg:gap-3 lg:px-4 lg:py-3" : ""
+                } ${active ? "text-[#09090B]" : "bg-[#1C1C21] text-[#B4B4BC] hover:bg-[#232329] hover:text-[#F4F4F5]"}`}
               >
                 {active && <motion.span layoutId="intel-tab" transition={SLIDE} className="absolute inset-0 rounded-xl bg-[#F4F4F5]" aria-hidden="true" />}
-                <span className="relative block text-[17px] font-semibold leading-none tabular-nums">
+                <span className={`relative block text-[17px] font-semibold leading-none tabular-nums ${inTab ? "lg:w-8 lg:text-[20px]" : ""}`}>
                   <Counter value={t.count} fontSize="1em" fade={0} />
                 </span>
-                <span className="relative block text-[12px] mt-1 leading-none">{t.label}</span>
+                <span className={`relative block text-[12px] mt-1 leading-none ${inTab ? "lg:mt-0 lg:text-[14px] lg:font-medium" : ""}`}>{t.label}</span>
               </button>
             );
           })}
@@ -401,10 +418,10 @@ export function IntelligenceSidebar({ intel, companyName, sessionId, onAsk, isAs
       {intel.locked ? (
         <LockedIntel companyName={companyName} counts={counts} onUnlock={onUnlock} />
       ) : (
-        <div ref={listRef} className="relative flex-1 lg:overflow-y-auto px-4 pb-4 pt-1 custom-scrollbar">
+        <div ref={listRef} className={inTab ? "relative flex-1 min-w-0 px-5 sm:px-6 pb-6 pt-1 lg:pt-6" : "relative flex-1 lg:overflow-y-auto px-4 pb-4 pt-1 custom-scrollbar"}>
           {/* popLayout: the old list steps out of the flow and fades while the new one arrives, so nothing waits on it */}
           <AnimatePresence mode="popLayout" initial={false}>
-          <motion.div key={tab} {...SWAP} className="relative space-y-6">
+          <motion.div key={tab} {...SWAP} className={`relative space-y-6 ${inTab ? "max-w-[760px]" : ""}`}>
           {/* ═══ QUESTIONS ═══ */}
           {tab === "questions" && (
             <>
@@ -573,7 +590,7 @@ export function IntelligenceSidebar({ intel, companyName, sessionId, onAsk, isAs
                 thumbColor="#2A2A30"
                 textColor="#B4B4BC"
                 activeTextColor="#F4F4F5"
-                className="w-full"
+                className={inTab ? "w-full max-w-md" : "w-full"}
               />
 
               <AnimatePresence mode="popLayout" initial={false}>
@@ -889,7 +906,7 @@ export function IntelligenceSidebar({ intel, companyName, sessionId, onAsk, isAs
         </div>
       )}
 
-      <div className="px-4 py-2.5 border-t border-[#1F1F24] text-[12px] text-[#8B8B94]">
+      <div className={`px-4 py-2.5 border-t border-[#1F1F24] text-[12px] text-[#8B8B94] ${inTab ? "lg:col-span-2 lg:px-6" : ""}`}>
         <div className="flex items-center justify-between gap-2">
           <span>Google results via SerpApi, web research via Tavily</span>
           {!intel.locked && intel.limitations.length > 0 && (

@@ -20,12 +20,17 @@ import { retrieveFrameworkContext } from "@/lib/ai/framework-retriever";
 import { researchQuestion } from "@/lib/research/tavily";
 import { analyzeUserQuery } from "@/lib/ai/query-classifier";
 import { humanizeMessage } from "@/lib/intelligence/humanize";
+import { historyFor, isBuiltInPrompt, sectionContextFor, strategyAnswers } from "@/lib/intelligence/plan";
+import { isSmallTalk, smallTalkReply } from "@/lib/intelligence/small-talk";
 import type {
+  AnalysisSection,
   AskResponse,
   StrategicQuestion,
   ChatMessage,
   TavilySearchResult,
 } from "@/lib/intelligence/types";
+
+const SECTIONS: AnalysisSection[] = ["strategy", "content", "mindmap", "research"];
 import { rejectIfTooMany } from "@/lib/security/rate-limit";
 
 export async function POST(request: Request) {
@@ -35,7 +40,7 @@ export async function POST(request: Request) {
   if (limited) return limited;
 
   try {
-    const body = (await request.json()) as Partial<StrategicQuestion>;
+    const body = (await request.json()) as Partial<StrategicQuestion> & { planId?: string };
 
     // Validate input
     if (!body.sessionId || !body.question) {
@@ -46,6 +51,12 @@ export async function POST(request: Request) {
     }
 
     const { sessionId, question } = body;
+    // The tab it was asked from; the built-in strategy prompts belong to no tab.
+    const section: AnalysisSection | undefined = isBuiltInPrompt(question)
+      ? undefined
+      : SECTIONS.includes(body.section as AnalysisSection)
+        ? (body.section as AnalysisSection)
+        : "strategy";
     console.log(`\n[PIPELINE] Strategic question received (Session: ${sessionId})`);
     console.log(`[PIPELINE] Question: "${question}"`);
 
@@ -108,7 +119,7 @@ export async function POST(request: Request) {
       return NextResponse.json({ pending: true }, { status: 202 });
     }
     try {
-      return await answerAndSave(session, sessionId, question, signedIn);
+      return await answerAndSave(session, sessionId, question, signedIn, section, typeof body.planId === "string" ? body.planId : undefined);
     } finally {
       if (first) releaseStrategy(sessionId);
     }
@@ -125,15 +136,39 @@ async function answerAndSave(
   session: NonNullable<Awaited<ReturnType<typeof getSession>>>,
   sessionId: string,
   question: string,
-  signedIn: boolean
+  signedIn: boolean,
+  section: AnalysisSection | undefined,
+  planId: string | undefined
 ) {
   // Checked by the caller already; repeated so TypeScript knows both are there.
   if (!session.companyIntelligence || !session.marketIntelligence) {
     return NextResponse.json({ error: "Intelligence data is incomplete. Please re-run the gathering pipeline." }, { status: 500 });
   }
 
-  // Capture conversation history before this turn
-  const priorHistory: ChatMessage[] = session.messages ? [...session.messages] : [];
+  // "ok", "thanks", "hi": not questions, so a short reply and no model call (it used to cost a
+  // full answer, and an "ok" after an offer once wrote a whole set of scripts).
+  if (section && isSmallTalk(question)) {
+    const now = new Date().toISOString();
+    const reply = smallTalkReply(question, section);
+    await addMessageToSession(sessionId, { id: `msg_u_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`, role: "user", content: question, timestamp: now, section });
+    await addMessageToSession(sessionId, { id: `msg_a_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`, role: "assistant", content: reply, timestamp: now, section, followUpQuestions: [], queryIntent: "small_talk" });
+    if (!signedIn) return NextResponse.json({ locked: true });
+    const response: AskResponse = {
+      answer: { question, answer: reply, confidence: "high", followUpQuestions: [], generatedAt: now, queryIntent: "small_talk" },
+      messages: session.messages?.map(humanizeMessage),
+    };
+    return NextResponse.json(response);
+  }
+
+  // Capture conversation history before this turn. A question from a tab sees the strategies and
+  // that tab's own questions, not the other tabs' (src/lib/intelligence/plan.ts historyFor).
+  const allMessages: ChatMessage[] = session.messages ? [...session.messages] : [];
+  const priorHistory: ChatMessage[] = section ? historyFor(allMessages, section) : allMessages;
+
+  // What the tab shows (the plan, the scripts, the research), for an answer about it
+  const strategies = strategyAnswers(allMessages);
+  const shown = strategies.find((s) => s.message.id === planId) ?? strategies.at(-1);
+  const sectionContext = section ? sectionContextFor(section, shown?.message, shown?.label) : undefined;
 
   // ─── STEP 1: The user's message (saved only once there's an answer, so a failed try leaves no orphan) ───
   const userMessage: ChatMessage = {
@@ -141,6 +176,7 @@ async function answerAndSave(
     role: "user",
     content: question,
     timestamp: new Date().toISOString(),
+    ...(section ? { section } : {}),
   };
 
   // ─── STEP 2: Query Understanding & Intent Classification ───
@@ -188,7 +224,8 @@ async function answerAndSave(
       session.conversationSummary,
       analysis,
       framework.formattedContext,
-      session.onboardingInput
+      session.onboardingInput,
+      sectionContext
     );
   } catch {
     // No made-up fallback answer: say so, and let the user try again.
@@ -211,6 +248,7 @@ async function answerAndSave(
     followUpQuestions: answer.followUpQuestions,
     queryIntent: analysis.intent,
     researchStatus: answer.researchStatus,
+    ...(section ? { section } : {}),
   };
   await addMessageToSession(sessionId, assistantMessage);
 
