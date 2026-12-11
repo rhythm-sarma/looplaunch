@@ -89,6 +89,11 @@ export const metadata: Metadata = {
         },
       }
     : {}),
+  other: {
+    // Verifies looplaunch.co as Loop Launch's business profile in ChatGPT (requested 2026-12-11).
+    // Static metadata, so it is always rendered in <head>, never streamed into <body>.
+    "business-profile-verification": "WWrAHqLV6mtIR6qPoKaCByLVf9gGoKt0C1yLTyyacRY",
+  },
 };
 
 const jsonLd = {
