@@ -5,7 +5,7 @@ import { useEffect, useRef, useState, type CSSProperties } from "react";
 const BANDS = [
   { id: "ads", line: "Watch every rival's Google ads.", note: "Up to 10 ads per analysis, straight from Google's Ads Transparency Center.", color: "#8B5CF6" },
   { id: "rivals", line: "Know who you're up against.", note: "Up to 10 competitors, each with a match score from 0 to 100.", color: "#10B981" },
-  { id: "gap", line: "See the gap you can own.", note: "Where you are, where you should be, and what stands between.", color: "#FACC15" },
+  { id: "gap", line: "See the gap you can own.", note: "Where you are, where you should be, and what stands between.", color: "#C9B3F7" },
   { id: "ask", line: "Ask follow-ups, get sources.", note: "Every answer shows where it came from and how sure it is.", color: "#F4F4F5" },
 ];
 

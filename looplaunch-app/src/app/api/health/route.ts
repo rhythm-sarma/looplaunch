@@ -104,38 +104,6 @@ export async function GET() {
     }
   }
 
-  // 5. Check Crawl4AI
-  const crawlUrl = process.env.CRAWL4AI_URL;
-  if (!crawlUrl) {
-    results.crawl4ai = {
-      status: "notice",
-      message: "CRAWL4AI_URL not configured (using built-in fetch crawler)",
-    };
-  } else {
-    try {
-      const controller = new AbortController();
-      const timeout = setTimeout(() => controller.abort(), 6000);
-      const res = await fetch(`${crawlUrl.replace(/\/+$/, "")}/health`, {
-        signal: controller.signal,
-      }).catch(async () => {
-        return await fetch(crawlUrl, { signal: controller.signal });
-      });
-      clearTimeout(timeout);
-      results.crawl4ai = {
-        status: res.ok ? "ok" : "error",
-        statusCode: res.status,
-        message: res.ok
-          ? "Crawl4AI service reachable"
-          : `Crawl4AI returned HTTP status ${res.status}`,
-      };
-    } catch (err) {
-      results.crawl4ai = {
-        status: "warning",
-        message: `Crawl4AI unreachable at ${crawlUrl} (${err instanceof Error ? err.message : String(err)}). App will use fetch-based fallback crawler.`,
-      };
-    }
-  }
-
   const allOk =
     results.supabase &&
     (results.supabase as { status: string }).status === "ok" &&

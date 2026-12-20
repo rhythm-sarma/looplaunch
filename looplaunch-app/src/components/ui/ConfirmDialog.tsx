@@ -60,7 +60,7 @@ export function ConfirmDialog({
     >
       {open && (
         <motion.div
-          className="fixed inset-0 z-60 flex items-center justify-center p-4 bg-black/75"
+          className="fixed inset-0 z-60 flex items-center justify-center p-4 bg-scrim"
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
@@ -70,39 +70,39 @@ export function ConfirmDialog({
             role="alertdialog"
             aria-modal="true"
             aria-labelledby="confirm-title"
-            className="w-full max-w-[400px] rounded-[20px] bg-[#111114] p-6"
+            className="w-full max-w-[400px] rounded-[20px] bg-surface p-6"
             initial={{ y: 12, scale: 0.97 }}
             animate={{ y: 0, scale: 1 }}
             exit={{ y: 8, scale: 0.97 }}
             transition={{ type: "spring", stiffness: 320, damping: 26 }}
             onClick={(e) => e.stopPropagation()}
           >
-            <h2 id="confirm-title" className="text-[18px] leading-snug font-semibold text-[#F4F4F5]">
+            <h2 id="confirm-title" className="text-[18px] leading-snug font-semibold text-ink">
               {title}
             </h2>
-            <div className="mt-2 text-[14px] text-[#B4B4BC] leading-relaxed">{description}</div>
+            <div className="mt-2 text-[14px] text-soft leading-relaxed">{description}</div>
 
             {requireText && (
               <label className="block mt-5">
-                <span className="block text-[14px] font-medium text-[#D4D4D8] mb-2">
-                  Type <span className="font-semibold text-[#F4F4F5]">{requireText}</span> to confirm
+                <span className="block text-[14px] font-medium text-body mb-2">
+                  Type <span className="font-semibold text-ink">{requireText}</span> to confirm
                 </span>
                 <input
                   value={typed}
                   onChange={(e) => setTyped(e.target.value)}
                   autoFocus
                   autoComplete="off"
-                  className="w-full h-10 rounded-[10px] bg-[#1C1C21] border border-[#2E2E35] hover:border-[#3F3F48] px-3.5 text-[15px] pointer-coarse:text-[16px] text-[#F4F4F5] outline-none focus:border-[#F87171] transition-colors"
+                  className="w-full h-10 rounded-[10px] bg-field border border-line-strong hover:border-line-hover px-3.5 text-[15px] pointer-coarse:text-[16px] text-ink outline-none focus:border-danger transition-colors"
                 />
               </label>
             )}
 
             {tapped && !error && (
-              <p className="mt-3 text-[13px] text-[#FCA5A5]">Keep holding the button until it fills.</p>
+              <p className="mt-3 text-[13px] text-danger-soft">Keep holding the button until it fills.</p>
             )}
 
             {error && (
-              <p role="alert" className="mt-3 text-[13px] text-[#F87171]">
+              <p role="alert" className="mt-3 text-[13px] text-danger">
                 {error}
               </p>
             )}
@@ -113,7 +113,7 @@ export function ConfirmDialog({
                 onClick={onClose}
                 disabled={busy}
                 autoFocus={!requireText}
-                className="h-10 px-5 rounded-full bg-[#1C1C21] border border-[#2E2E35] hover:border-[#3F3F48] hover:bg-[#222228] text-[14px] font-medium text-[#F4F4F5] active:scale-[0.98] disabled:opacity-60 disabled:cursor-not-allowed transition cursor-pointer"
+                className="h-10 px-5 rounded-full bg-field border border-line-strong hover:border-line-hover hover:bg-hover text-[14px] font-medium text-ink active:scale-[0.98] disabled:opacity-60 disabled:cursor-not-allowed transition cursor-pointer"
               >
                 Cancel
               </button>
@@ -126,9 +126,9 @@ export function ConfirmDialog({
                 size="sm"
                 radius={999}
                 glow={false}
-                backgroundColor="#2A1215"
+                backgroundColor="var(--c-danger-bg)"
                 fillColor="#DC2626"
-                textColor="#FCA5A5"
+                textColor="var(--c-danger-soft)"
                 fillTextColor="#FFFFFF"
                 doneLabel="Deleting…"
                 className="!h-10 !px-5 !text-[14px] font-semibold"

@@ -2,8 +2,8 @@
 
 import { motion, useReducedMotion } from "motion/react";
 
-const FILL = "#34D399";
-const INK = "#04210F";
+const FILL = "var(--c-ok)";
+const INK = "var(--c-on-ok)";
 
 /**
  * The login tick (src/components/auth/SuccessTick.tsx) at icon size, for small wins: a PDF saved,

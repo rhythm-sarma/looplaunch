@@ -7,6 +7,7 @@
  */
 
 import { GoogleGenerativeAI } from "@google/generative-ai";
+import { sharedCache } from "@/lib/cache/shared-cache";
 import { getSupabase } from "@/lib/db/supabase";
 
 export interface FrameworkChunkMatch {
@@ -66,6 +67,9 @@ export async function generateEmbedding(text: string): Promise<number[] | null> 
   }
 }
 
+/** The frameworks only change when someone runs the ingest script, so a question asked again reuses its passages. */
+const retrieved = sharedCache<FrameworkRetrievalResult | null>("framework-context", { ttlMs: 6 * 60 * 60 * 1000, max: 200, keep: (result) => result !== null });
+
 /**
  * Retrieve framework knowledge relevant to a question and optional industry.
  */
@@ -79,24 +83,25 @@ export async function retrieveFrameworkContext(
 ): Promise<FrameworkRetrievalResult> {
   const matchCount = options?.matchCount ?? 4;
   const matchThreshold = options?.matchThreshold ?? 0.35;
+  const key = JSON.stringify([question.trim(), industry ?? "", matchCount, matchThreshold]);
+  return (await retrieved.read(key, () => searchFrameworks(question, industry, matchCount, matchThreshold))) ?? NOTHING_FOUND;
+}
 
-  const emptyResult: FrameworkRetrievalResult = {
-    matches: [],
-    formattedContext: "",
-    used: false,
-  };
+const NOTHING_FOUND: FrameworkRetrievalResult = { matches: [], formattedContext: "", used: false };
 
+/** Null when the search itself failed, so the next question tries again. */
+async function searchFrameworks(question: string, industry: string | undefined, matchCount: number, matchThreshold: number): Promise<FrameworkRetrievalResult | null> {
   try {
     // 1. Generate embedding for user query
     const embedding = await generateEmbedding(question);
     if (!embedding || embedding.length === 0) {
-      return emptyResult;
+      return null;
     }
 
     // 2. Query Supabase pgvector RPC
     const supabase = getSupabase();
     if (!supabase) {
-      return emptyResult;
+      return null;
     }
 
     const { data, error } = await supabase.rpc("match_framework_chunks", {
@@ -109,14 +114,14 @@ export async function retrieveFrameworkContext(
     if (error) {
       // Table or function might not be migrated yet
       console.warn("[RAG] Supabase match_framework_chunks query notice:", error.message);
-      return emptyResult;
+      return null;
     }
 
     const matches: FrameworkChunkMatch[] = (data || []) as FrameworkChunkMatch[];
 
     if (matches.length === 0) {
       console.log(`[RAG] No framework chunks matched threshold (${matchThreshold})`);
-      return emptyResult;
+      return NOTHING_FOUND;
     }
 
     console.log(`[RAG] Retrieved ${matches.length} framework chunk(s) for query: "${question.slice(0, 50)}..."`);
@@ -138,6 +143,6 @@ export async function retrieveFrameworkContext(
     };
   } catch (err: any) {
     console.error("[RAG] Unexpected error during framework retrieval:", err?.message || err);
-    return emptyResult;
+    return null;
   }
 }

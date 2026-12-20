@@ -3,8 +3,8 @@
 import { useEffect } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 
-const FILL = "#34D399";
-const INK = "#04210F";
+const FILL = "var(--c-ok)";
+const INK = "var(--c-on-ok)";
 const SHOW_MS = 3600;
 
 /**
@@ -33,7 +33,7 @@ export function PlanReady({ show, title, detail, onDone }: { show: boolean; titl
           exit={reduce ? { opacity: 0 } : { opacity: 0, y: 12, scale: 0.97, transition: { duration: 0.25, ease: [0.4, 0, 1, 1] } }}
           transition={{ type: "spring", duration: 0.55, bounce: 0.3 }}
         >
-          <div className="flex items-center gap-3.5 max-w-md rounded-2xl bg-[#141418] border border-[#27272A] pl-3.5 pr-5 py-3 shadow-[0_16px_40px_rgba(0,0,0,0.45)]">
+          <div className="flex items-center gap-3.5 max-w-md rounded-xl bg-tile border border-line pl-3.5 pr-5 py-3 shadow-[0_16px_40px_rgb(0_0_0/calc(0.45*var(--c-shade)))]">
             <div className="relative w-10 h-10 shrink-0">
               {!reduce && (
                 <motion.span
@@ -75,8 +75,8 @@ export function PlanReady({ show, title, detail, onDone }: { show: boolean; titl
               animate={{ opacity: 1, x: 0 }}
               transition={{ delay: 0.3, duration: 0.3, ease: [0.22, 1, 0.36, 1] }}
             >
-              <p className="text-[15px] font-semibold text-[#F4F4F5]">{title}</p>
-              {detail && <p className="text-[13px] text-[#B4B4BC] truncate">{detail}</p>}
+              <p className="text-[15px] font-semibold text-ink">{title}</p>
+              {detail && <p className="text-[13px] text-soft truncate">{detail}</p>}
             </motion.div>
           </div>
         </motion.div>

@@ -24,7 +24,7 @@ const intentOf = (text: string): Intent => INTENTS.find(([, test]) => test.test(
 
 const TONE = {
   high: { background: "#10B981", color: "#09090B" },
-  mid: { background: "#FACC15", color: "#09090B" },
+  mid: { background: "#C9B3F7", color: "#09090B" },
   low: { background: "#3F3F46", color: "#F4F4F5" },
 };
 

@@ -57,12 +57,12 @@ export function ResearchProgress({ status, writing, layingOut = false, companyNa
             showTimer={watched.includes(i)}
             size={36}
             radius={12}
-            color="#F4F4F5"
-            surfaceColor="#1C1C21"
-            progressColor="#8B5CF6"
+            color="var(--c-ink)"
+            surfaceColor="var(--c-field)"
+            progressColor="var(--c-violet)"
             progressOpacity={0.22}
-            doneColor="#A78BFA"
-            errorColor="#F87171"
+            doneColor="var(--c-violet-mid)"
+            errorColor="var(--c-danger)"
             className="max-w-full"
           />
         </li>
@@ -77,12 +77,12 @@ export function ResearchProgress({ status, writing, layingOut = false, companyNa
           showTimer={watched.includes(4)}
           size={36}
           radius={12}
-          color="#F4F4F5"
-          surfaceColor="#1C1C21"
-          progressColor="#8B5CF6"
+          color="var(--c-ink)"
+          surfaceColor="var(--c-field)"
+          progressColor="var(--c-violet)"
           progressOpacity={0.22}
-          doneColor="#A78BFA"
-          errorColor="#F87171"
+          doneColor="var(--c-violet-mid)"
+          errorColor="var(--c-danger)"
           className="max-w-full"
         />
       </li>
@@ -96,12 +96,12 @@ export function ResearchProgress({ status, writing, layingOut = false, companyNa
           showTimer={watched.includes(5)}
           size={36}
           radius={12}
-          color="#F4F4F5"
-          surfaceColor="#1C1C21"
-          progressColor="#8B5CF6"
+          color="var(--c-ink)"
+          surfaceColor="var(--c-field)"
+          progressColor="var(--c-violet)"
           progressOpacity={0.22}
-          doneColor="#A78BFA"
-          errorColor="#F87171"
+          doneColor="var(--c-violet-mid)"
+          errorColor="var(--c-danger)"
           className="max-w-full"
         />
       </li>

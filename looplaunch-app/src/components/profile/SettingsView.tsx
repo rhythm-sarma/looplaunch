@@ -21,12 +21,12 @@ interface SettingsViewProps {
 export function SettingsView({ profile, pendingEmail, planEmail, calendar, calendarNotice }: SettingsViewProps) {
   return (
     <PageTransition>
-    <div className="min-h-svh bg-[#09090B] text-[#F4F4F5]">
+    <div className="min-h-svh bg-page text-ink">
       <AppNav profile={profile} active="profile" />
       <main className="ll-page mx-auto max-w-[1148px] px-4 sm:px-6 pt-10 sm:pt-14 pb-20">
         <header className="mb-8">
           <h1 className="text-[26px] sm:text-[30px] leading-tight font-semibold tracking-[-0.02em]">Settings</h1>
-          <p className="mt-2 text-[16px] leading-6 text-[#B4B4BC]">Your profile, your daily emails, how you log in, and your account.</p>
+          <p className="mt-2 text-[16px] leading-6 text-soft">Your profile, your daily emails, how you log in, and your account.</p>
         </header>
         <ProfileForm profile={profile} />
         <PlanEmailSettings data={planEmail} accountEmail={profile.email} />

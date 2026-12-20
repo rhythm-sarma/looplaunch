@@ -1,8 +1,9 @@
 "use client";
 
 import { motion, useReducedMotion } from "motion/react";
-
-export const LOOPY_SRC = "/loopy.png";
+// 256px covers the largest size (84px) on the sharpest screens. Both pictures are made from
+// public/loopy.png (632 KB); importing them gives each a hashed address browsers keep for a year.
+import loopy from "./loopy-256.webp";
 
 interface LoopyMascotProps {
   size?: number;
@@ -13,6 +14,8 @@ interface LoopyMascotProps {
    * "cheer" hops and wiggles once as it appears (a new answer from Loopy), then stays still.
    */
   mood?: "hover" | "float" | "wave" | "still" | "cheer";
+  /** For a Loopy below the fold: his picture waits until he's about to be scrolled to */
+  lazy?: boolean;
 }
 
 const LOOPS = {
@@ -30,7 +33,7 @@ const CHEER = {
 const HOVER_WAVE = { rotate: [0, -8, 6, 0], y: [0, -4, 0], transition: { duration: 0.8, ease: "easeInOut" as const } };
 
 /** Loopy, the Loop Launch mascot. Respects prefers-reduced-motion. */
-export function LoopyMascot({ size = 64, className = "", mood = "hover" }: LoopyMascotProps) {
+export function LoopyMascot({ size = 64, className = "", mood = "hover", lazy = false }: LoopyMascotProps) {
   const reduce = useReducedMotion();
   const loop = !reduce && (mood === "float" || mood === "wave") ? LOOPS[mood] : undefined;
   const cheer = !reduce && mood === "cheer" ? CHEER : undefined;
@@ -46,7 +49,9 @@ export function LoopyMascot({ size = 64, className = "", mood = "hover" }: Loopy
     >
       {/* eslint-disable-next-line @next/next/no-img-element */}
       <img
-        src={LOOPY_SRC}
+        // Before src, so the browser knows to wait before it knows what to fetch
+        loading={lazy ? "lazy" : undefined}
+        src={loopy.src}
         alt=""
         width={size}
         height={size}

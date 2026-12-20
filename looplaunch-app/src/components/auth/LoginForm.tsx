@@ -214,10 +214,10 @@ export function LoginForm({ next, failed }: LoginFormProps) {
             </button>
           </div>
 
-          <div {...rise(1)} className="ll-rise my-6 flex items-center gap-3 text-[13px] text-[#8B8B94]">
-            <span className="h-px flex-1 bg-[#26262C]" aria-hidden="true" />
+          <div {...rise(1)} className="ll-rise my-6 flex items-center gap-3 text-[13px] text-muted">
+            <span className="h-px flex-1 bg-line" aria-hidden="true" />
             or use your email
-            <span className="h-px flex-1 bg-[#26262C]" aria-hidden="true" />
+            <span className="h-px flex-1 bg-line" aria-hidden="true" />
           </div>
 
           <div {...rise(2)}>
@@ -235,10 +235,10 @@ export function LoginForm({ next, failed }: LoginFormProps) {
             aria-label="Log in or create an account"
             size="sm"
             radius={999}
-            trackColor="#09090B"
-            thumbColor="#2A2A30"
-            textColor="#B4B4BC"
-            activeTextColor="#F4F4F5"
+            trackColor="var(--c-well)"
+            thumbColor="var(--c-thumb)"
+            textColor="var(--c-soft)"
+            activeTextColor="var(--c-ink)"
             className="w-full mb-5"
           />
           </div>
@@ -261,7 +261,7 @@ export function LoginForm({ next, failed }: LoginFormProps) {
             </div>
             <div {...rise(4)}>
               <div className="flex items-baseline justify-between gap-3 mb-2">
-                <label htmlFor={passwordId} className="text-[14px] font-medium text-[#D4D4D8]">
+                <label htmlFor={passwordId} className="text-[14px] font-medium text-body">
                   Password
                 </label>
                 <AnimatePresence initial={false}>
@@ -373,7 +373,7 @@ export function LoginForm({ next, failed }: LoginFormProps) {
 
       {step === "sent" && (
         <div className="space-y-4">
-          <p className="text-[14px] text-[#B4B4BC] leading-relaxed">Didn&apos;t get it? Check your spam folder.</p>
+          <p className="text-[14px] text-soft leading-relaxed">Didn&apos;t get it? Check your spam folder.</p>
           <div className="flex items-center justify-between gap-3">
             <button type="button" onClick={() => sendResetLink()} disabled={busy} className={TEXT_LINK}>
               {busy ? "Sending…" : "Send it again"}
@@ -394,7 +394,7 @@ export function LoginForm({ next, failed }: LoginFormProps) {
         createPortal(
           <motion.div
             aria-hidden="true"
-            className="fixed inset-0 z-[100] bg-[#09090B]"
+            className="fixed inset-0 z-[100] bg-page"
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             transition={{ duration: 0.3, ease: [0.22, 1, 0.36, 1] }}
@@ -404,12 +404,12 @@ export function LoginForm({ next, failed }: LoginFormProps) {
       </MotionConfig>
 
       {error && (
-        <p key={error} role="alert" className="ll-swap mt-4 text-[13px] text-[#F87171] leading-relaxed">
+        <p key={error} role="alert" className="ll-swap mt-4 text-[13px] text-danger leading-relaxed">
           {error}
         </p>
       )}
       {info && (
-        <p key={info} role="status" className="ll-swap mt-4 text-[13px] text-[#B4B4BC] leading-relaxed">
+        <p key={info} role="status" className="ll-swap mt-4 text-[13px] text-soft leading-relaxed">
           {info}
         </p>
       )}

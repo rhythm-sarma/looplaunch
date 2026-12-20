@@ -12,14 +12,14 @@ export function LoopyTipsDeck({ tips, className = "" }: { tips: string[]; classN
   const [top, setTop] = useState(0);
 
   return (
-    <section className={`rounded-[20px] bg-[#111114] p-5 sm:p-6 flex flex-col ${className}`} aria-labelledby="loopy-notes">
+    <section className={`rounded-[20px] bg-surface p-5 sm:p-6 flex flex-col ${className}`} aria-labelledby="loopy-notes">
       <div className="flex items-center gap-3 mb-9">
-        <LoopyMascot size={40} mood="hover" />
+        <LoopyMascot size={40} mood="hover" lazy />
         <div className="min-w-0">
-          <h2 id="loopy-notes" className="text-[15px] font-semibold text-[#F4F4F5]">
+          <h2 id="loopy-notes" className="text-[15px] font-semibold text-ink">
             Loopy&apos;s notes
           </h2>
-          <p className="text-[12px] text-[#8B8B94] tabular-nums" aria-live="polite">
+          <p className="text-[12px] text-muted tabular-nums" aria-live="polite">
             {tips.length > 1 ? `${top + 1} of ${tips.length} · drag or tap for the next` : "Today's note"}
           </p>
         </div>
@@ -27,8 +27,8 @@ export function LoopyTipsDeck({ tips, className = "" }: { tips: string[]; classN
       <div className="relative h-[124px] mt-auto pt-0">
         <Stack
           cards={tips.map((tip) => (
-            <div key={tip} className="h-full w-full rounded-[16px] bg-[#1C1C21] p-4 flex items-center">
-              <p className="text-[15px] leading-6 text-[#F4F4F5]">{tip}</p>
+            <div key={tip} className="h-full w-full rounded-[16px] bg-field p-4 flex items-center">
+              <p className="text-[15px] leading-6 text-ink">{tip}</p>
             </div>
           ))}
           layout="deck"

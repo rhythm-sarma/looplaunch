@@ -1,17 +1,21 @@
 "use client";
 
 import React, { useEffect, useState, useMemo } from "react";
+import { display } from "./workspace/display-font";
+import { MARK } from "./workspace/plan-look";
 
 interface MarkdownContentProps {
   content: string;
   className?: string;
   animate?: boolean;
+  /** "answer": Loopy's chat answers, with a brighter first line, rounder headings and coloured step numbers */
+  tone?: "plain" | "answer";
 }
 
 /**
  * Format inline text styles: bold, inline code, and clean plain text (no decorative italics).
  */
-function renderInline(text: string): React.ReactNode[] {
+export function renderInline(text: string): React.ReactNode[] {
   // Regex to match **bold**, *emphasis*, `code`
   const regex = /(\*\*[^*]+\*\*|\*[^*]+\*|`[^`]+`)/g;
   const parts = text.split(regex);
@@ -22,13 +26,13 @@ function renderInline(text: string): React.ReactNode[] {
       // Bold reads well on short labels ("Day 1:"), but whole bolded sentences shout.
       if (inner.length > 48) {
         return (
-          <span key={i} className="text-[#F4F4F5]">
+          <span key={i} className="text-ink">
             {inner}
           </span>
         );
       }
       return (
-        <strong key={i} className="font-semibold text-[#F4F4F5]">
+        <strong key={i} className="font-semibold text-ink">
           {inner}
         </strong>
       );
@@ -36,7 +40,7 @@ function renderInline(text: string): React.ReactNode[] {
     // Clean emphasis without decorative italic slant per design system
     if (part.startsWith("*") && part.endsWith("*")) {
       return (
-        <span key={i} className="text-[#F4F4F5]">
+        <span key={i} className="text-ink">
           {part.slice(1, -1)}
         </span>
       );
@@ -45,7 +49,7 @@ function renderInline(text: string): React.ReactNode[] {
       return (
         <code
           key={i}
-          className="font-mono text-[12px] bg-[#17171B] text-[#F4F4F5] px-1.5 py-0.5 rounded border border-[#27272A]"
+          className="font-mono text-[12px] bg-raised text-ink px-1.5 py-0.5 rounded border border-line"
         >
           {part.slice(1, -1)}
         </code>
@@ -72,22 +76,14 @@ function splitListRuns(block: string): string[] {
   return runs.map((r) => r.join("\n"));
 }
 
-export function MarkdownContent({
-  content,
-  className = "",
-  animate = false,
-}: MarkdownContentProps) {
+/** The part of a new answer typed out so far; all of it when it isn't new. */
+export function useTyped(content: string, animate: boolean): string {
   const [displayedLength, setDisplayedLength] = useState<number>(
     animate ? 0 : content.length
   );
 
   useEffect(() => {
-    if (!animate) {
-      setDisplayedLength(content.length);
-      return;
-    }
-
-    setDisplayedLength(0);
+    if (!animate) return;
     const totalChars = content.length;
     let current = 0;
 
@@ -105,12 +101,28 @@ export function MarkdownContent({
     return () => clearInterval(interval);
   }, [content, animate]);
 
-  const activeContent = useMemo(() => {
+  return useMemo(() => {
     if (!animate || displayedLength >= content.length) {
       return content;
     }
     return content.slice(0, displayedLength);
   }, [content, displayedLength, animate]);
+}
+
+// "First, launch…", "Second, target…": moves written as paragraphs, so the word that counts them stands out
+const ORDINAL = /^(First|Second|Third|Fourth|Fifth|Finally)(?=,\s)/;
+// "**STOP:**" and "**START:**" keep the plan's red and green
+const STOP_START = /^\*\*(stop|start)\b[^*]*\*\*/i;
+
+export function MarkdownContent({
+  content,
+  className = "",
+  animate = false,
+  tone = "plain",
+}: MarkdownContentProps) {
+  const answer = tone === "answer";
+  const heading = answer ? display : "tracking-tight";
+  const activeContent = useTyped(content, animate);
 
   if (!activeContent) return null;
 
@@ -122,11 +134,11 @@ export function MarkdownContent({
     .replace(/^(#{1,6}\s.*)\n(?=\S)/gm, "$1\n\n")
     .split(/\n\s*\n/)
     .flatMap(splitListRuns);
-  const isTyping = animate && displayedLength < content.length;
+  const isTyping = animate && activeContent.length < content.length;
 
   return (
     <div
-      className={`space-y-3.5 text-[#D4D4D8] text-[15px] leading-[1.7] font-normal [overflow-wrap:anywhere] ${className}`}
+      className={`space-y-3.5 text-body text-[15px] leading-[1.7] font-normal [overflow-wrap:anywhere] ${className}`}
     >
       {blocks.map((block, idx) => {
         const trimmed = block.trim();
@@ -135,7 +147,7 @@ export function MarkdownContent({
 
         // Horizontal rule
         if (trimmed === "---" || trimmed === "***" || trimmed === "___") {
-          return <hr key={idx} className="border-t border-[#27272A] my-4" />;
+          return <hr key={idx} className="border-t border-line my-4" />;
         }
 
         // Header 3 and deeper (the AI sometimes writes "#### STOP / START"; it shouldn't show the hashes)
@@ -143,11 +155,11 @@ export function MarkdownContent({
           return (
             <h4
               key={idx}
-              className="text-[15px] font-semibold text-[#F4F4F5] pt-2 tracking-tight"
+              className={`${answer ? "text-[18px] leading-[1.3]" : "text-[15px]"} font-semibold text-ink pt-2 ${heading}`}
             >
               {renderInline(trimmed.replace(/^#{3,6}\s+/, ""))}
               {isLastBlock && isTyping && (
-                <span className="inline-block w-1.5 h-3.5 ml-1 bg-[#B4B4BC] align-middle" />
+                <span className="inline-block w-1.5 h-3.5 ml-1 bg-soft align-middle" />
               )}
             </h4>
           );
@@ -158,11 +170,11 @@ export function MarkdownContent({
           return (
             <h3
               key={idx}
-              className="text-[16px] font-semibold text-[#F4F4F5] pt-2.5 tracking-tight"
+              className={`${answer ? "text-[18px] leading-[1.3]" : "text-[16px]"} font-semibold text-ink pt-2.5 ${heading}`}
             >
               {renderInline(trimmed.replace(/^##\s+/, ""))}
               {isLastBlock && isTyping && (
-                <span className="inline-block w-1.5 h-3.5 ml-1 bg-[#B4B4BC] align-middle" />
+                <span className="inline-block w-1.5 h-3.5 ml-1 bg-soft align-middle" />
               )}
             </h3>
           );
@@ -173,11 +185,11 @@ export function MarkdownContent({
           return (
             <h2
               key={idx}
-              className="text-[18px] font-semibold text-[#F4F4F5] pt-3 tracking-tight"
+              className={`text-[18px] font-semibold text-ink pt-3 ${heading}`}
             >
               {renderInline(trimmed.replace(/^#\s+/, ""))}
               {isLastBlock && isTyping && (
-                <span className="inline-block w-1.5 h-4 ml-1 bg-[#B4B4BC] align-middle" />
+                <span className="inline-block w-1.5 h-4 ml-1 bg-soft align-middle" />
               )}
             </h2>
           );
@@ -191,7 +203,7 @@ export function MarkdownContent({
           return (
             <blockquote
               key={idx}
-              className="border-l-2 border-[#3F3F46] pl-3.5 py-1 text-[#B4B4BC] my-2 bg-[#111114]/40 rounded-r-md"
+              className="border-l-2 border-line-hover pl-3.5 py-1 text-soft my-2 bg-surface/40 rounded-r-md"
             >
               {quoteLines.map((line, li) => (
                 <p key={li}>{renderInline(line)}</p>
@@ -207,12 +219,12 @@ export function MarkdownContent({
 
         if (isBulletList) {
           return (
-            <ul key={idx} className="space-y-1.5 my-2 pl-0.5">
+            <ul key={idx} className={`${answer ? "space-y-2.5" : "space-y-1.5"} my-2 pl-0.5`}>
               {lines.map((l, li) => {
                 const itemText = l.replace(/^\s*[-*•]\s+/, "");
                 return (
                   <li key={li} className="flex items-start gap-2.5">
-                    <span className="w-1.5 h-1.5 rounded-full bg-[#71717A] shrink-0 mt-2 opacity-80" />
+                    <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${answer ? "mt-[10px]" : "bg-dim mt-2 opacity-80"}`} style={answer ? { background: MARK.purple } : undefined} />
                     <span className="flex-1 min-w-0">{renderInline(itemText)}</span>
                   </li>
                 );
@@ -223,14 +235,17 @@ export function MarkdownContent({
 
         if (isNumberedList) {
           return (
-            <ol key={idx} className="space-y-1.5 my-2 pl-0.5">
+            <ol key={idx} className={`${answer ? "space-y-3" : "space-y-1.5"} my-2 pl-0.5`}>
               {lines.map((l, li) => {
                 const match = l.match(/^\s*(\d+)\.\s+(.*)/);
                 const num = match ? match[1] : `${li + 1}`;
                 const itemText = match ? match[2] : l;
                 return (
                   <li key={li} className="flex items-start gap-2.5">
-                    <span className="text-[13px] font-medium text-[#8B8B94] tabular-nums shrink-0 w-4 text-right">
+                    <span
+                      className={`tabular-nums shrink-0 ${answer ? "font-semibold min-w-4" : "text-[13px] font-medium text-muted w-4 text-right"}`}
+                      style={answer ? { color: MARK.purple } : undefined}
+                    >
                       {num}.
                     </span>
                     <span className="flex-1 min-w-0">{renderInline(itemText)}</span>
@@ -245,7 +260,7 @@ export function MarkdownContent({
         const sublines = trimmed.split("\n");
         if (sublines.length > 1) {
           return (
-            <p key={idx} className="text-[#D4D4D8]">
+            <p key={idx} className="text-body">
               {sublines.map((line, li) => (
                 <React.Fragment key={li}>
                   {renderInline(line)}
@@ -253,17 +268,34 @@ export function MarkdownContent({
                 </React.Fragment>
               ))}
               {isLastBlock && isTyping && (
-                <span className="inline-block w-1.5 h-3.5 ml-1 bg-[#B4B4BC] align-middle" />
+                <span className="inline-block w-1.5 h-3.5 ml-1 bg-soft align-middle" />
               )}
             </p>
           );
         }
 
+        const ordinal = answer ? trimmed.match(ORDINAL)?.[0] : undefined;
+        const side = answer ? trimmed.match(STOP_START)?.[1].toLowerCase() : undefined;
         return (
-          <p key={idx} className="text-[#D4D4D8]">
-            {renderInline(trimmed)}
+          <p
+            key={idx}
+            // An answer opens with its point: a shade brighter and a size up, when there's more under it
+            className={answer && idx === 0 && blocks.length > 1 ? "text-[16px] leading-[1.65] text-ink" : "text-body"}
+          >
+            {side ? (
+              <strong className="font-semibold" style={{ color: side === "stop" ? MARK.red : MARK.green }}>
+                {trimmed.match(STOP_START)![0].slice(2, -2)}
+              </strong>
+            ) : (
+              ordinal && (
+                <strong className="font-semibold" style={{ color: MARK.purple }}>
+                  {ordinal}
+                </strong>
+              )
+            )}
+            {renderInline(side ? trimmed.replace(STOP_START, "") : trimmed.slice(ordinal?.length ?? 0))}
             {isLastBlock && isTyping && (
-              <span className="inline-block w-1.5 h-3.5 ml-1 bg-[#B4B4BC] align-middle" />
+              <span className="inline-block w-1.5 h-3.5 ml-1 bg-soft align-middle" />
             )}
           </p>
         );

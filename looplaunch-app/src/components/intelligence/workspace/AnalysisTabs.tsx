@@ -39,8 +39,8 @@ export function AnalysisTabs({ tab, onChange }: { tab: AnalysisSection; onChange
             tabIndex={active ? 0 : -1}
             onClick={() => onChange(t.id)}
             onKeyDown={(e) => onKeyDown(e, i)}
-            className={`relative shrink-0 h-12 px-3 first:pl-0 text-[15px] font-medium whitespace-nowrap transition-colors duration-200 cursor-pointer outline-none focus-visible:text-[#F4F4F5] focus-visible:underline focus-visible:underline-offset-8 ${
-              active ? "text-[#F4F4F5]" : "text-[#8B8B94] hover:text-[#D4D4D8]"
+            className={`relative shrink-0 h-12 px-3 first:pl-0 text-[15px] font-medium whitespace-nowrap transition-colors duration-200 cursor-pointer outline-none focus-visible:text-ink focus-visible:underline focus-visible:underline-offset-8 ${
+              active ? "text-ink" : "text-muted hover:text-body"
             }`}
           >
             {t.label}
@@ -48,7 +48,7 @@ export function AnalysisTabs({ tab, onChange }: { tab: AnalysisSection; onChange
               <motion.span
                 layoutId="analysis-tab"
                 transition={{ type: "spring", stiffness: 520, damping: 42 }}
-                className={`absolute -bottom-px h-0.5 rounded-full bg-[#F4F4F5] right-3 ${i === 0 ? "left-0" : "left-3"}`}
+                className={`absolute -bottom-px h-0.5 rounded-full bg-ink right-3 ${i === 0 ? "left-0" : "left-3"}`}
                 aria-hidden="true"
               />
             )}

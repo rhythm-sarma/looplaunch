@@ -3,7 +3,7 @@
 import { useRef, useState } from "react";
 import { motion, AnimatePresence, MotionConfig } from "motion/react";
 import { ExternalLink, ChevronDown, Search, MessageCircle, RotateCcw, Lock, ImageOff } from "lucide-react";
-import type { CompetitorCategory, KeywordAdResult, SearchIntelCounts, SearchIntelView } from "@/lib/intelligence/types";
+import type { AskSection, CompetitorCategory, KeywordAdResult, SearchIntelCounts, SearchIntelView } from "@/lib/intelligence/types";
 import { possessive } from "@/lib/intelligence/summary";
 import RubberSegment from "@/components/reactbits/RubberSegment";
 import Counter from "@/components/reactbits/Counter";
@@ -13,8 +13,8 @@ interface IntelligenceSidebarProps {
   intel: SearchIntelView;
   companyName: string;
   sessionId: string;
-  /** Send a question to Loopy in the main chat. */
-  onAsk?: (question: string) => void;
+  /** Asks Loopy about something here, on the tab it belongs to. Left out on the Research tab, which only shows the research. */
+  onAsk?: (question: string, section: AskSection) => void;
   isAsking?: boolean;
   /** Opens the login pop-up from the locked sidebar. */
   onUnlock?: () => void;
@@ -76,6 +76,9 @@ const QUESTIONS_SHOWN = 5;
 
 /** The picked tab or chip slides to its new place; the list under it swaps with a short fade and lift. */
 const SLIDE = { type: "spring", stiffness: 500, damping: 40 } as const;
+/** Once the white tile has slid in, the button itself is white: its dark label never depends on a layer behind it. */
+const PICKED = "bg-ink text-page [transition:color_200ms,background-color_1ms_240ms]";
+const UNPICKED = "bg-field text-soft hover:bg-hover hover:text-ink transition-colors duration-200";
 const SWAP = {
   initial: { opacity: 0, y: 8 },
   animate: { opacity: 1, y: 0, transition: { duration: 0.22, ease: [0.22, 1, 0.36, 1] } },
@@ -88,15 +91,15 @@ const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 function SectionLabel({ children, hint }: { children: React.ReactNode; hint?: string }) {
   return (
     <div className="flex items-baseline justify-between gap-2 mb-2">
-      <h3 className="text-[14px] font-semibold text-[#F4F4F5]">{children}</h3>
-      {hint && <span className="text-[12px] text-[#8B8B94] shrink-0">{hint}</span>}
+      <h3 className="text-[14px] font-semibold text-ink">{children}</h3>
+      {hint && <span className="text-[12px] text-muted shrink-0">{hint}</span>}
     </div>
   );
 }
 
 function Empty({ children }: { children: React.ReactNode }) {
   return (
-    <p className="px-3 py-4 rounded-xl bg-[#1C1C21] text-center text-[13px] text-[#B4B4BC] leading-relaxed">
+    <p className="px-3 py-4 rounded-lg bg-field text-center text-[13px] text-soft leading-relaxed">
       {children}
     </p>
   );
@@ -105,14 +108,14 @@ function Empty({ children }: { children: React.ReactNode }) {
 /** Research status in plain words, with the real collection date. */
 function statusOf(intel: SearchIntelView): { dot: string; label: string } {
   const date = fmtDate(intel.dataCollectedAt || intel.completedAt);
-  if (intel.status === "unavailable") return { dot: "#F87171", label: "Research unavailable" };
-  if (intel.status === "empty") return { dot: "#8B8B94", label: "No relevant results found" };
-  if (intel.status === "legacy") return { dot: "#8B8B94", label: date ? `Older analysis · ${date}` : "Older analysis" };
-  if (intel.status === "partial") return { dot: "#FBBF24", label: date ? `Partial results · ${date}` : "Partial results" };
+  if (intel.status === "unavailable") return { dot: "var(--c-danger)", label: "Research unavailable" };
+  if (intel.status === "empty") return { dot: "var(--c-muted)", label: "No relevant results found" };
+  if (intel.status === "legacy") return { dot: "var(--c-muted)", label: date ? `Older analysis · ${date}` : "Older analysis" };
+  if (intel.status === "partial") return { dot: "var(--c-muted)", label: date ? `Partial results · ${date}` : "Partial results" };
   if (intel.cachedSearches > 0 && intel.cachedSearches === intel.totalSearches) {
-    return { dot: "#8B8B94", label: date ? `Saved results from ${date}` : "Saved results" };
+    return { dot: "var(--c-muted)", label: date ? `Saved results from ${date}` : "Saved results" };
   }
-  return { dot: "#8B5CF6", label: date ? `From Google · ${date}` : "From Google" };
+  return { dot: "var(--c-violet)", label: date ? `From Google · ${date}` : "From Google" };
 }
 
 /** What signed-out visitors see instead of the search intel: what was found, in words, and a way to log in. */
@@ -129,16 +132,16 @@ function LockedIntel({ companyName, counts, onUnlock }: { companyName: string; c
 
   return (
     <div className="flex-1 px-4 pb-5 pt-1">
-      <div className="rounded-[14px] bg-[#1C1C21] px-4 py-5">
-        <h3 className="flex items-center gap-2 text-[14px] font-semibold text-[#F4F4F5]">
-          <Lock className="w-4 h-4 text-[#B4B4BC] shrink-0" aria-hidden="true" />
+      <div className="rounded-[10px] bg-field px-4 py-5">
+        <h3 className="flex items-center gap-2 text-[14px] font-semibold text-ink">
+          <Lock className="w-4 h-4 text-soft shrink-0" aria-hidden="true" />
           Log in to see the search intel
         </h3>
-        <p className="mt-2 text-[13px] text-[#B4B4BC] leading-relaxed">{summary}</p>
+        <p className="mt-2 text-[13px] text-soft leading-relaxed">{summary}</p>
         <button
           type="button"
           onClick={onUnlock}
-          className="mt-4 inline-flex items-center h-9 px-4 rounded-full bg-[#F4F4F5] text-[#09090B] text-[13px] font-semibold hover:bg-white active:scale-[0.98] transition cursor-pointer"
+          className="mt-4 inline-flex items-center h-9 px-4 rounded-full bg-ink text-page text-[13px] font-semibold hover:bg-strong active:scale-[0.98] transition cursor-pointer"
         >
           Log in
         </button>
@@ -156,20 +159,20 @@ function SearchAdCard({ ad }: { ad: KeywordAdResult }) {
       href={ad.link || undefined}
       target="_blank"
       rel="noopener noreferrer"
-      className="block p-3 rounded-xl bg-[#1C1C21] hover:bg-[#232329] transition-colors group"
+      className="block p-3 rounded-lg bg-field hover:bg-hover transition-colors group"
     >
-      <div className="flex items-center gap-1.5 text-[12px] text-[#B4B4BC] min-w-0">
-        <span className="font-semibold text-[#D4D4D8] shrink-0">Sponsored</span>
+      <div className="flex items-center gap-1.5 text-[12px] text-soft min-w-0">
+        <span className="font-semibold text-body shrink-0">Sponsored</span>
         <span>·</span>
         <span className="truncate">{domain}</span>
         {ad.competitorName && (
-          <span className="ml-auto shrink-0 px-1.5 py-0.5 rounded bg-[#27272A] text-[12px] text-[#D4D4D8]">{ad.competitorName}</span>
+          <span className="ml-auto shrink-0 px-1.5 py-0.5 rounded bg-line text-[12px] text-body">{ad.competitorName}</span>
         )}
       </div>
-      <h4 className="text-[14px] font-medium text-[#93C5FD] leading-snug mt-1 group-hover:underline">{ad.title}</h4>
-      {ad.snippet && <p className="text-[12px] text-[#B4B4BC] leading-relaxed mt-1 line-clamp-3">{ad.snippet}</p>}
+      <h4 className="text-[14px] font-medium text-sky leading-snug mt-1 group-hover:underline">{ad.title}</h4>
+      {ad.snippet && <p className="text-[12px] text-soft leading-relaxed mt-1 line-clamp-3">{ad.snippet}</p>}
       {queries.length > 0 && (
-        <p className="text-[12px] text-[#8B8B94] mt-2 line-clamp-2">
+        <p className="text-[12px] text-muted mt-2 line-clamp-2">
           Seen on {queries.map((q) => `“${q}”`).join(", ")}
           {ad.collectedAt && ` · ${fmtDate(ad.collectedAt)}`}
         </p>
@@ -250,8 +253,8 @@ export function IntelligenceSidebar({
     return (
       <div
         key={q.id}
-        className={`rounded-xl border transition-colors ${
-          open ? "bg-[#232329] border-transparent" : "bg-[#1C1C21] border-transparent hover:bg-[#232329]"
+        className={`rounded-lg border transition-colors ${
+          open ? "bg-hover border-transparent" : "bg-field border-transparent hover:bg-hover"
         }`}
       >
         <button
@@ -259,8 +262,8 @@ export function IntelligenceSidebar({
           aria-expanded={open}
           className="w-full px-3 py-2.5 flex items-start justify-between gap-2 text-left cursor-pointer"
         >
-          <span className="text-[13px] font-medium text-[#F4F4F5] leading-snug">{q.question}</span>
-          <ChevronDown className={`w-4 h-4 text-[#8B8B94] shrink-0 mt-0.5 transition-transform ${open ? "rotate-180" : ""}`} />
+          <span className="text-[13px] font-medium text-ink leading-snug">{q.question}</span>
+          <ChevronDown className={`w-4 h-4 text-muted shrink-0 mt-0.5 transition-transform ${open ? "rotate-180" : ""}`} />
         </button>
 
         <AnimatePresence initial={false}>
@@ -275,24 +278,24 @@ export function IntelligenceSidebar({
               <div className="px-3 pb-3 space-y-2.5">
                 {q.googleAnswer && (
                   <div>
-                    <p className="text-[12px] font-medium text-[#8B8B94] mb-1">From Google</p>
-                    <p className="text-[13px] text-[#D4D4D8] leading-relaxed whitespace-pre-line">{q.googleAnswer.text}</p>
+                    <p className="text-[12px] font-medium text-muted mb-1">From Google</p>
+                    <p className="text-[13px] text-body leading-relaxed whitespace-pre-line">{q.googleAnswer.text}</p>
                   </div>
                 )}
 
                 {!q.googleAnswer && !ai && (!fetched || fetched.state === "loading") && (
-                  <p className="flex items-start gap-2 py-1 text-[13px] text-[#B4B4BC] leading-relaxed" role="status">
-                    <span className="mt-[3px] w-3.5 h-3.5 border-2 border-[#B4B4BC] border-t-transparent rounded-full animate-spin shrink-0" aria-hidden="true" />
+                  <p className="flex items-start gap-2 py-1 text-[13px] text-soft leading-relaxed" role="status">
+                    <span className="mt-[3px] w-3.5 h-3.5 border-2 border-soft border-t-transparent rounded-full animate-spin shrink-0" aria-hidden="true" />
                     Google showed no answer, so Loopy is writing one. This can take up to 20 seconds.
                   </p>
                 )}
 
                 {fetched?.state === "error" && !ai && (
-                  <div className="flex items-center justify-between gap-2 text-[12px] text-[#B4B4BC]">
+                  <div className="flex items-center justify-between gap-2 text-[12px] text-soft">
                     <span>{fetched.message}</span>
                     <button
                       onClick={() => fetchAnswer(q.id, q.question)}
-                      className="inline-flex items-center gap-1 text-[#F4F4F5] hover:underline cursor-pointer shrink-0"
+                      className="inline-flex items-center gap-1 text-ink hover:underline cursor-pointer shrink-0"
                     >
                       <RotateCcw className="w-3 h-3" />
                       Retry
@@ -302,11 +305,11 @@ export function IntelligenceSidebar({
 
                 {ai && (
                   <div>
-                    <p className="text-[12px] font-medium text-[#8B8B94] mb-1">Loopy&apos;s answer (AI, not from Google)</p>
-                    {!q.googleAnswer && <p className="text-[13px] text-[#D4D4D8] leading-relaxed whitespace-pre-line">{ai.text}</p>}
+                    <p className="text-[12px] font-medium text-muted mb-1">Loopy&apos;s answer (AI, not from Google)</p>
+                    {!q.googleAnswer && <p className="text-[13px] text-body leading-relaxed whitespace-pre-line">{ai.text}</p>}
                     {ai.tip && (
-                      <p className="mt-1.5 text-[12px] text-[#F4F4F5] leading-relaxed pl-2.5 border-l-2 border-[#3F3F48]">
-                        <span className="text-[#F4F4F5] font-semibold">Use it: </span>
+                      <p className="mt-1.5 text-[12px] text-ink leading-relaxed pl-2.5 border-l-2 border-line-hover">
+                        <span className="text-ink font-semibold">Use it: </span>
                         {ai.tip}
                       </p>
                     )}
@@ -318,11 +321,12 @@ export function IntelligenceSidebar({
                     <button
                       onClick={() =>
                         onAsk(
-                          `Buyers ask Google: "${q.question}". How should ${companyName} answer this in our content and on our website? Give me a ready-to-post answer and a short video idea.`
+                          `Buyers ask Google: "${q.question}". How should ${companyName} answer this in our content and on our website? Give me a ready-to-post answer and a short video idea.`,
+                          "content"
                         )
                       }
                       disabled={isAsking}
-                      className="inline-flex items-center gap-1.5 text-[#F4F4F5] font-medium hover:underline disabled:opacity-40 cursor-pointer"
+                      className="inline-flex items-center gap-1.5 text-ink font-medium hover:underline disabled:opacity-40 cursor-pointer"
                     >
                       <MessageCircle className="w-3.5 h-3.5" />
                       Turn into content
@@ -332,13 +336,13 @@ export function IntelligenceSidebar({
                     href={q.googleAnswer?.sourceUrl || googleSearch(q.question)}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="inline-flex items-center gap-1 text-[#B4B4BC] hover:text-[#F4F4F5]"
+                    className="inline-flex items-center gap-1 text-soft hover:text-ink"
                   >
                     {q.googleAnswer?.sourceUrl ? q.googleAnswer.sourceTitle || domainOf(q.googleAnswer.sourceUrl) : "See on Google"}
                     <ExternalLink className="w-3 h-3" />
                   </a>
                 </div>
-                {q.sourceQuery && <p className="text-[12px] text-[#8B8B94]">Google showed this for “{q.sourceQuery}”</p>}
+                {q.sourceQuery && <p className="text-[12px] text-muted">Google showed this for “{q.sourceQuery}”</p>}
               </div>
             </motion.div>
           )}
@@ -366,22 +370,23 @@ export function IntelligenceSidebar({
       className={
         inTab
           ? // The Research tab: the title and the three counts on the left, the list beside them at a readable width
-            "w-full flex flex-col lg:grid lg:grid-cols-[272px_minmax(0,1fr)] rounded-[20px] bg-[#111114] overflow-hidden [overflow-wrap:anywhere]"
-          : `w-full lg:w-84 xl:w-96 shrink-0 flex-col rounded-[20px] bg-[#111114] overflow-hidden [overflow-wrap:anywhere] lg:sticky lg:top-20 lg:max-h-[calc(100dvh-6rem)] ${
+            "w-full flex flex-col lg:grid lg:grid-cols-[272px_minmax(0,1fr)] rounded-[12px] bg-surface overflow-hidden [overflow-wrap:anywhere]"
+          : // Beside the strategy: it stays in view between the tabs and the question bar, and scrolls inside
+            `w-full lg:w-84 xl:w-96 shrink-0 flex-col rounded-[12px] bg-surface overflow-hidden [overflow-wrap:anywhere] lg:sticky lg:top-[124px] lg:max-h-[calc(100dvh-240px)] ${
               hiddenBelowLg ? "hidden lg:flex" : "flex"
             }`
       }
     >
       {/* Header */}
-      <div className={inTab ? "px-5 sm:px-6 pt-5 pb-3 lg:pb-6 lg:border-r lg:border-[#1C1C21]" : "px-4 pt-4 pb-3"}>
+      <div className={inTab ? "px-5 sm:px-6 pt-5 pb-3 lg:pb-6 lg:border-r lg:border-edge" : "px-4 pt-4 pb-3"}>
         <div className={inTab ? "flex flex-wrap items-center justify-between gap-2 lg:flex-col lg:items-start lg:gap-1" : "flex items-center justify-between gap-2"}>
-          <h2 className={`font-semibold text-[#F4F4F5] ${inTab ? "text-[16px]" : "text-[15px]"}`}>Search intel</h2>
-          <span className="flex items-center gap-1.5 text-[12px] text-[#B4B4BC] min-w-0">
+          <h2 className={`font-semibold text-ink ${inTab ? "text-[16px]" : "text-[15px]"}`}>Search intel</h2>
+          <span className="flex items-center gap-1.5 text-[12px] text-soft min-w-0">
             <span className="w-1.5 h-1.5 rounded-full shrink-0" style={{ background: status.dot }} />
             <span className="truncate">{status.label}</span>
           </span>
         </div>
-        <p className={`text-[#B4B4BC] leading-snug ${inTab ? "text-[14px] mt-1 lg:mt-3" : "text-[13px] mt-0.5"}`}>
+        <p className={`text-soft leading-snug ${inTab ? "text-[14px] mt-1 lg:mt-3" : "text-[13px] mt-0.5"}`}>
           What {possessive(companyName)} buyers search, and who&apos;s competing for them
           {intel.market ? ` on Google ${intel.market.searchLocation.split(",")[0]}` : ""}.
         </p>
@@ -400,11 +405,11 @@ export function IntelligenceSidebar({
                   setTab(t.id);
                   listRef.current?.scrollTo({ top: 0 });
                 }}
-                className={`relative rounded-xl px-2.5 py-2 text-left transition-colors duration-200 active:scale-[0.97] cursor-pointer ${
+                className={`relative rounded-lg px-2.5 py-2 text-left active:scale-[0.97] cursor-pointer ${
                   inTab ? "lg:flex lg:items-baseline lg:gap-3 lg:px-4 lg:py-3" : ""
-                } ${active ? "text-[#09090B]" : "bg-[#1C1C21] text-[#B4B4BC] hover:bg-[#232329] hover:text-[#F4F4F5]"}`}
+                } ${active ? PICKED : UNPICKED}`}
               >
-                {active && <motion.span layoutId="intel-tab" transition={SLIDE} className="absolute inset-0 rounded-xl bg-[#F4F4F5]" aria-hidden="true" />}
+                {active && <motion.span layoutId="intel-tab" transition={SLIDE} className="absolute inset-0 rounded-lg bg-ink" aria-hidden="true" />}
                 <span className={`relative block text-[17px] font-semibold leading-none tabular-nums ${inTab ? "lg:w-8 lg:text-[20px]" : ""}`}>
                   <Counter value={t.count} fontSize="1em" fade={0} />
                 </span>
@@ -454,7 +459,7 @@ export function IntelligenceSidebar({
                     type="button"
                     onClick={() => setShowAllQuestions((v) => !v)}
                     aria-expanded={showAllQuestions}
-                    className="mt-2.5 inline-flex items-center gap-1 text-[12px] text-[#B4B4BC] hover:text-[#F4F4F5] cursor-pointer"
+                    className="mt-2.5 inline-flex items-center gap-1 text-[12px] text-soft hover:text-ink cursor-pointer"
                   >
                     {showAllQuestions ? "Show fewer" : `Show all ${questions.length}`}
                     <ChevronDown className={`w-3.5 h-3.5 transition-transform duration-200 ${showAllQuestions ? "rotate-180" : ""}`} aria-hidden="true" />
@@ -470,11 +475,11 @@ export function IntelligenceSidebar({
                     aria-expanded={moreOpen}
                     className="w-full flex items-baseline justify-between gap-2 text-left cursor-pointer group"
                   >
-                    <span className="inline-flex items-center gap-1 text-[14px] font-semibold text-[#F4F4F5]">
+                    <span className="inline-flex items-center gap-1 text-[14px] font-semibold text-ink">
                       More from Google
-                      <ChevronDown className={`w-4 h-4 text-[#8B8B94] transition-transform duration-200 ${moreOpen ? "rotate-180" : ""}`} aria-hidden="true" />
+                      <ChevronDown className={`w-4 h-4 text-muted transition-transform duration-200 ${moreOpen ? "rotate-180" : ""}`} aria-hidden="true" />
                     </span>
-                    <span className="text-[12px] text-[#8B8B94] shrink-0 group-hover:text-[#B4B4BC] transition-colors">
+                    <span className="text-[12px] text-muted shrink-0 group-hover:text-soft transition-colors">
                       {[
                         intel.searches.length ? `${intel.searches.length} searches` : "",
                         intel.organic.length ? `${intel.organic.length} sites` : "",
@@ -504,13 +509,13 @@ export function IntelligenceSidebar({
                                 href={s.purpose === "ad_library" ? `https://adstransparency.google.com/?domain=${encodeURIComponent(s.query)}` : googleSearch(s.query)}
                                 target="_blank"
                                 rel="noopener noreferrer"
-                                className="flex items-center justify-between gap-2 px-3 py-2 rounded-lg bg-[#1C1C21] hover:bg-[#232329] transition-colors group"
+                                className="flex items-center justify-between gap-2 px-3 py-2 rounded-lg bg-field hover:bg-hover transition-colors group"
                               >
                                 <span className="flex items-center gap-2 min-w-0">
-                                  <Search className="w-3.5 h-3.5 text-[#8B8B94] shrink-0" />
-                                  <span className="text-[13px] text-[#D4D4D8] truncate group-hover:text-[#F4F4F5]">{s.query}</span>
+                                  <Search className="w-3.5 h-3.5 text-muted shrink-0" />
+                                  <span className="text-[13px] text-body truncate group-hover:text-ink">{s.query}</span>
                                 </span>
-                                <span className={`text-[12px] shrink-0 ${s.ok ? "text-[#8B8B94]" : "text-[#F87171]"}`}>
+                                <span className={`text-[12px] shrink-0 ${s.ok ? "text-muted" : "text-danger"}`}>
                                   {s.ok ? PURPOSE_LABEL[s.purpose] || s.purpose : "Failed"}
                                 </span>
                               </a>
@@ -525,11 +530,11 @@ export function IntelligenceSidebar({
                           <ol className="space-y-1">
                             {intel.organic.map((o, idx) => (
                               <li key={idx}>
-                                <a href={o.link} target="_blank" rel="noopener noreferrer" className="flex gap-2.5 px-3 py-2 rounded-lg hover:bg-[#1C1C21] transition-colors group">
-                                  <span className="text-[12px] font-semibold text-[#8B8B94] tabular-nums w-4 shrink-0 pt-px">{o.position}</span>
+                                <a href={o.link} target="_blank" rel="noopener noreferrer" className="flex gap-2.5 px-3 py-2 rounded-lg hover:bg-field transition-colors group">
+                                  <span className="text-[12px] font-semibold text-muted tabular-nums w-4 shrink-0 pt-px">{o.position}</span>
                                   <span className="min-w-0">
-                                    <span className="block text-[13px] text-[#F4F4F5] leading-snug line-clamp-2 group-hover:underline">{o.title}</span>
-                                    <span className="block text-[12px] text-[#8B8B94] truncate mt-0.5">{o.domain}</span>
+                                    <span className="block text-[13px] text-ink leading-snug line-clamp-2 group-hover:underline">{o.title}</span>
+                                    <span className="block text-[12px] text-muted truncate mt-0.5">{o.domain}</span>
                                   </span>
                                 </a>
                               </li>
@@ -548,17 +553,17 @@ export function IntelligenceSidebar({
                                 href={p.link}
                                 target="_blank"
                                 rel="noopener noreferrer"
-                                className="flex items-center gap-3 px-3 py-2 rounded-lg bg-[#1C1C21] hover:bg-[#232329] transition-colors"
+                                className="flex items-center gap-3 px-3 py-2 rounded-lg bg-field hover:bg-hover transition-colors"
                               >
                                 {p.thumbnail && (
                                   // eslint-disable-next-line @next/next/no-img-element
-                                  <img src={p.thumbnail} alt="" className="w-9 h-9 rounded-md object-cover bg-[#27272A] shrink-0" />
+                                  <img loading="lazy" src={p.thumbnail} alt="" width={36} height={36} className="w-9 h-9 rounded-md object-cover bg-line shrink-0" />
                                 )}
                                 <span className="min-w-0 flex-1">
-                                  <span className="block text-[12px] text-[#F4F4F5] truncate">{p.title}</span>
-                                  {p.source && <span className="block text-[12px] text-[#8B8B94] truncate">{p.source}</span>}
+                                  <span className="block text-[12px] text-ink truncate">{p.title}</span>
+                                  {p.source && <span className="block text-[12px] text-muted truncate">{p.source}</span>}
                                 </span>
-                                {p.price && <span className="text-[13px] font-semibold text-[#F4F4F5] shrink-0">{p.price}</span>}
+                                {p.price && <span className="text-[13px] font-semibold text-ink shrink-0">{p.price}</span>}
                               </a>
                             ))}
                           </div>
@@ -586,10 +591,10 @@ export function IntelligenceSidebar({
                 aria-label="Which ads"
                 size="sm"
                 radius={999}
-                trackColor="#09090B"
-                thumbColor="#2A2A30"
-                textColor="#B4B4BC"
-                activeTextColor="#F4F4F5"
+                trackColor="var(--c-well)"
+                thumbColor="var(--c-thumb)"
+                textColor="var(--c-soft)"
+                activeTextColor="var(--c-ink)"
                 className={inTab ? "w-full max-w-md" : "w-full"}
               />
 
@@ -601,15 +606,15 @@ export function IntelligenceSidebar({
                       <button
                         key={g.id}
                         onClick={() => setAdGroup(g.id)}
-                        className={`relative h-8 px-3.5 rounded-full text-[13px] font-medium shrink-0 transition-colors duration-200 active:scale-[0.97] cursor-pointer ${
-                          adGroup === g.id ? "text-[#09090B]" : "bg-[#1C1C21] text-[#B4B4BC] hover:bg-[#232329] hover:text-[#F4F4F5]"
+                        className={`relative h-8 px-3.5 rounded-full text-[13px] font-medium shrink-0 active:scale-[0.97] cursor-pointer ${
+                          adGroup === g.id ? PICKED : UNPICKED
                         }`}
                       >
                         {adGroup === g.id && (
-                          <motion.span layoutId="intel-ad-group" transition={SLIDE} className="absolute inset-0 rounded-full bg-[#F4F4F5]" aria-hidden="true" />
+                          <motion.span layoutId="intel-ad-group" transition={SLIDE} className="absolute inset-0 rounded-full bg-ink" aria-hidden="true" />
                         )}
                         <span className="relative">
-                          {g.label} <span className="tabular-nums opacity-60">{g.ads.length}</span>
+                          {g.label} <span className="tabular-nums opacity-[max(0.6,var(--c-count))]">{g.ads.length}</span>
                         </span>
                       </button>
                     ))}
@@ -631,7 +636,7 @@ export function IntelligenceSidebar({
                       ) : (
                         <div className="space-y-2">
                           {g.id === "other" && (
-                            <p className="text-[12px] text-[#8B8B94] leading-relaxed">
+                            <p className="text-[12px] text-muted leading-relaxed">
                               Advertisers on your buyers&apos; searches that we couldn&apos;t confirm as competitors.
                             </p>
                           )}
@@ -643,14 +648,14 @@ export function IntelligenceSidebar({
                       </motion.div>
                     ))}
                   </AnimatePresence>
-                  <p className="text-[12px] text-[#8B8B94] leading-relaxed">
+                  <p className="text-[12px] text-muted leading-relaxed">
                     Sponsored results we saw while searching. Seeing an ad shows it ran for that search, not its budget or results.
                   </p>
                 </motion.section>
               ) : (
                 <motion.section key="library" {...SWAP}>
                   <SectionLabel hint="Google Ads Transparency Center">Competitors&apos; ads on record</SectionLabel>
-                  <p className="text-[12px] text-[#8B8B94] leading-relaxed -mt-1 mb-2.5">
+                  <p className="text-[12px] text-muted leading-relaxed -mt-1 mb-2.5">
                     Recent ads Google has on record for each competitor, for any product, not only this category.
                   </p>
                   {adLibrary.length === 0 ? (
@@ -662,15 +667,15 @@ export function IntelligenceSidebar({
                   ) : (
                     <div className="space-y-2.5">
                       {adLibrary.map((entry) => (
-                        <div key={entry.id} className="rounded-xl bg-[#1C1C21] p-3 space-y-2">
+                        <div key={entry.id} className="rounded-lg bg-field p-3 space-y-2">
                           <div className="flex items-start justify-between gap-2">
                             <div className="min-w-0">
-                              <p className="text-[13px] font-semibold text-[#F4F4F5] truncate">{entry.competitorName}</p>
+                              <p className="text-[13px] font-semibold text-ink truncate">{entry.competitorName}</p>
                               {entry.advertiser && entry.advertiserMatchesCompetitor === false && (
-                                <p className="text-[12px] text-[#8B8B94] truncate">Run by {entry.advertiser}</p>
+                                <p className="text-[12px] text-muted truncate">Run by {entry.advertiser}</p>
                               )}
                             </div>
-                            <span className="shrink-0 px-1.5 py-0.5 rounded bg-[#27272A] text-[12px] text-[#D4D4D8] capitalize">{entry.format} ad</span>
+                            <span className="shrink-0 px-1.5 py-0.5 rounded bg-line text-[12px] text-body capitalize">{entry.format} ad</span>
                           </div>
 
                           {entry.previewImageUrl ? (
@@ -679,16 +684,16 @@ export function IntelligenceSidebar({
                               src={entry.previewImageUrl}
                               alt={`${entry.competitorName} ${entry.format} ad preview`}
                               loading="lazy"
-                              className="w-full max-h-48 rounded-lg border border-[#27272A] object-contain bg-white"
+                              className="w-full max-h-48 rounded-lg border border-line object-contain bg-white"
                             />
                           ) : (
-                            <div className="flex items-center gap-2 px-3 py-3 rounded-lg border border-dashed border-[#27272A] text-[12px] text-[#8B8B94]">
+                            <div className="flex items-center gap-2 px-3 py-3 rounded-lg border border-dashed border-line text-[12px] text-muted">
                               <ImageOff className="w-4 h-4 shrink-0" />
                               Google didn&apos;t provide a preview for this {entry.format} ad.
                             </div>
                           )}
 
-                          <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-[12px] text-[#B4B4BC]">
+                          <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-[12px] text-soft">
                             <span>
                               {entry.firstShownAt && entry.lastShownAt
                                 ? `Shown ${fmtDate(entry.firstShownAt)} to ${fmtDate(entry.lastShownAt)}`
@@ -702,7 +707,7 @@ export function IntelligenceSidebar({
                                 href={entry.detailsUrl}
                                 target="_blank"
                                 rel="noopener noreferrer"
-                                className="inline-flex items-center gap-1 text-[#D4D4D8] hover:text-[#F4F4F5]"
+                                className="inline-flex items-center gap-1 text-body hover:text-ink"
                               >
                                 View on Google
                                 <ExternalLink className="w-3 h-3" />
@@ -734,15 +739,15 @@ export function IntelligenceSidebar({
                   <button
                     key={id}
                     onClick={() => setFilter(id)}
-                    className={`relative h-8 px-3.5 rounded-full text-[13px] font-medium shrink-0 transition-colors duration-200 active:scale-[0.97] cursor-pointer ${
-                      filter === id ? "text-[#09090B]" : "bg-[#1C1C21] text-[#B4B4BC] hover:bg-[#232329] hover:text-[#F4F4F5]"
+                    className={`relative h-8 px-3.5 rounded-full text-[13px] font-medium shrink-0 active:scale-[0.97] cursor-pointer ${
+                      filter === id ? PICKED : UNPICKED
                     }`}
                   >
                     {filter === id && (
-                      <motion.span layoutId="intel-filter" transition={SLIDE} className="absolute inset-0 rounded-full bg-[#F4F4F5]" aria-hidden="true" />
+                      <motion.span layoutId="intel-filter" transition={SLIDE} className="absolute inset-0 rounded-full bg-ink" aria-hidden="true" />
                     )}
                     <span className="relative">
-                      {label} <span className="tabular-nums opacity-60">{countFor(id)}</span>
+                      {label} <span className="tabular-nums opacity-[max(0.6,var(--c-count))]">{countFor(id)}</span>
                     </span>
                   </button>
                 ))}
@@ -762,11 +767,11 @@ export function IntelligenceSidebar({
                     const factors = comp.scoreFactors;
                     const legacy = comp.scoreBreakdown;
                     return (
-                      <div key={key} className="rounded-xl bg-[#1C1C21] p-3 space-y-2">
+                      <div key={key} className="rounded-lg bg-field p-3 space-y-2">
                         <div className="flex items-start justify-between gap-2">
                           <div className="min-w-0">
-                            <h4 className="text-[14px] font-semibold text-[#F4F4F5] truncate">{comp.name}</h4>
-                            <div className="flex items-center gap-1.5 text-[12px] text-[#8B8B94] mt-0.5 flex-wrap">
+                            <h4 className="text-[14px] font-semibold text-ink truncate">{comp.name}</h4>
+                            <div className="flex items-center gap-1.5 text-[12px] text-muted mt-0.5 flex-wrap">
                               <span>{CATEGORY_LABEL[comp.category || ""] || "Competitor"}</span>
                               {site && (
                                 <>
@@ -775,7 +780,7 @@ export function IntelligenceSidebar({
                                     href={site.startsWith("http") ? site : `https://${site}`}
                                     target="_blank"
                                     rel="noopener noreferrer"
-                                    className="hover:text-[#F4F4F5] inline-flex items-center gap-0.5"
+                                    className="hover:text-ink inline-flex items-center gap-0.5"
                                   >
                                     {domainOf(site)}
                                     <ExternalLink className="w-2.5 h-2.5" />
@@ -785,7 +790,7 @@ export function IntelligenceSidebar({
                               {runsAds && (
                                 <>
                                   <span>·</span>
-                                  <span className="text-[#D4D4D8]">Runs Google ads</span>
+                                  <span className="text-body">Runs Google ads</span>
                                 </>
                               )}
                             </div>
@@ -797,22 +802,22 @@ export function IntelligenceSidebar({
                             className="shrink-0 text-right cursor-pointer group"
                           >
                             {typeof comp.score === "number" ? (
-                              <span className="block text-[15px] font-semibold text-[#F4F4F5] tabular-nums leading-none">
+                              <span className="block text-[15px] font-semibold text-ink tabular-nums leading-none">
                                 {comp.score}
-                                <span className="text-[12px] text-[#8B8B94] font-normal">/100</span>
+                                <span className="text-[12px] text-muted font-normal">/100</span>
                               </span>
                             ) : (
-                              <span className="block text-[12px] text-[#8B8B94] leading-none">Not scored</span>
+                              <span className="block text-[12px] text-muted leading-none">Not scored</span>
                             )}
-                            <span className="block text-[12px] text-[#8B8B94] mt-1 group-hover:text-[#B4B4BC]">
+                            <span className="block text-[12px] text-muted mt-1 group-hover:text-soft">
                               {typeof comp.score === "number" ? "match · why?" : "why?"}
                             </span>
                           </button>
                         </div>
 
                         {typeof comp.score === "number" && (
-                          <div className="h-1 rounded-full bg-[#27272A] overflow-hidden" aria-hidden="true">
-                            <div className="h-full rounded-full bg-[#8B5CF6]" style={{ width: `${Math.min(100, comp.score)}%` }} />
+                          <div className="h-1 rounded-full bg-line overflow-hidden" aria-hidden="true">
+                            <div className="h-full rounded-full bg-violet" style={{ width: `${Math.min(100, comp.score)}%` }} />
                           </div>
                         )}
 
@@ -826,35 +831,35 @@ export function IntelligenceSidebar({
                             transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
                             className="overflow-hidden"
                           >
-                          <div className="space-y-2 pt-1 text-[12px] text-[#B4B4BC]">
+                          <div className="space-y-2 pt-1 text-[12px] text-soft">
                             {factors?.map((f) => (
                               <div key={f.key} className="flex justify-between gap-3">
                                 <span>
-                                  {f.label} <span className="text-[#8B8B94]">· {f.basis}</span>
+                                  {f.label} <span className="text-muted">· {f.basis}</span>
                                 </span>
-                                <span className="text-[#F4F4F5] tabular-nums shrink-0">
+                                <span className="text-ink tabular-nums shrink-0">
                                   {f.points}/{f.max}
                                 </span>
                               </div>
                             ))}
                             {!factors && legacy && (
-                              <p className="text-[#8B8B94]">Older analysis: this score used fixed estimates. Run a new analysis for an evidence-based score.</p>
+                              <p className="text-muted">Older analysis: this score used fixed estimates. Run a new analysis for an evidence-based score.</p>
                             )}
-                            {typeof comp.score !== "number" && <p className="text-[#8B8B94]">Not enough evidence for a match score.</p>}
+                            {typeof comp.score !== "number" && <p className="text-muted">Not enough evidence for a match score.</p>}
                             {comp.evidence && comp.evidence.length > 0 && (
                               <div>
-                                <p className="text-[#8B8B94] mb-1">Confirmed by:</p>
+                                <p className="text-muted mb-1">Confirmed by:</p>
                                 <ul className="space-y-1">
                                   {comp.evidence.map((e, i) => (
                                     <li key={i} className="truncate">
                                       {e.url ? (
-                                        <a href={e.url} target="_blank" rel="noopener noreferrer" className="hover:text-[#F4F4F5] hover:underline">
+                                        <a href={e.url} target="_blank" rel="noopener noreferrer" className="hover:text-ink hover:underline">
                                           {e.title}
                                         </a>
                                       ) : (
                                         e.title
                                       )}
-                                      {e.query && <span className="text-[#8B8B94]"> · “{e.query}”</span>}
+                                      {e.query && <span className="text-muted"> · “{e.query}”</span>}
                                     </li>
                                   ))}
                                 </ul>
@@ -865,22 +870,22 @@ export function IntelligenceSidebar({
                         )}
                         </AnimatePresence>
 
-                        {comp.description && <p className="text-[12px] text-[#B4B4BC] leading-relaxed line-clamp-3">{plainText(comp.description)}</p>}
+                        {comp.description && <p className="text-[12px] text-soft leading-relaxed line-clamp-3">{plainText(comp.description)}</p>}
 
                         {realPrice(comp.pricing) && (
-                          <p className="text-[12px] text-[#B4B4BC]">
-                            <span className="text-[#8B8B94]">Price seen in results: </span>
-                            <span className="text-[#F4F4F5]">{realPrice(comp.pricing)}</span>
+                          <p className="text-[12px] text-soft">
+                            <span className="text-muted">Price seen in results: </span>
+                            <span className="text-ink">{realPrice(comp.pricing)}</span>
                           </p>
                         )}
 
                         {onAsk && (
                           <button
                             onClick={() =>
-                              onAsk(`How can ${companyName} win customers from ${comp.name}${comp.domain ? ` (${comp.domain})` : ""}? Give me 3 specific moves for this week.`)
+                              onAsk(`How can ${companyName} win customers from ${comp.name}${comp.domain ? ` (${comp.domain})` : ""}? Give me 3 specific moves for this week.`, "strategy")
                             }
                             disabled={isAsking}
-                            className="inline-flex items-center gap-1.5 text-[12px] font-medium text-[#F4F4F5] hover:underline disabled:opacity-40 cursor-pointer"
+                            className="inline-flex items-center gap-1.5 text-[12px] font-medium text-ink hover:underline disabled:opacity-40 cursor-pointer"
                           >
                             <MessageCircle className="w-3.5 h-3.5" />
                             How do I beat them?
@@ -894,7 +899,7 @@ export function IntelligenceSidebar({
               </motion.div>
               </AnimatePresence>
 
-              <p className="text-[12px] text-[#8B8B94] leading-relaxed">
+              <p className="text-[12px] text-muted leading-relaxed">
                 Only companies the search results confirm are listed. The match score adds product similarity (Gemini&apos;s read of the
                 results), how many of the same searches they appear on, and whether they advertise there. It isn&apos;t a probability
                 and doesn&apos;t measure size, revenue, price or location.
@@ -906,17 +911,17 @@ export function IntelligenceSidebar({
         </div>
       )}
 
-      <div className={`px-4 py-2.5 border-t border-[#1F1F24] text-[12px] text-[#8B8B94] ${inTab ? "lg:col-span-2 lg:px-6" : ""}`}>
+      <div className={`px-4 py-2.5 border-t border-hair text-[12px] text-muted ${inTab ? "lg:col-span-2 lg:px-6" : ""}`}>
         <div className="flex items-center justify-between gap-2">
           <span>Google results via SerpApi, web research via Tavily</span>
           {!intel.locked && intel.limitations.length > 0 && (
-            <button onClick={() => setShowNotes((s) => !s)} className="shrink-0 text-[#B4B4BC] hover:text-[#F4F4F5] cursor-pointer">
+            <button onClick={() => setShowNotes((s) => !s)} className="shrink-0 text-soft hover:text-ink cursor-pointer">
               {showNotes ? "Hide notes" : `Notes (${intel.limitations.length})`}
             </button>
           )}
         </div>
         {showNotes && !intel.locked && (
-          <ul className="mt-2 space-y-1 text-[12px] text-[#B4B4BC] leading-relaxed list-disc pl-4">
+          <ul className="mt-2 space-y-1 text-[12px] text-soft leading-relaxed list-disc pl-4">
             {intel.limitations.map((l, i) => (
               <li key={i}>{l}</li>
             ))}

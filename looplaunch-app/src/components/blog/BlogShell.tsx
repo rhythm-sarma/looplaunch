@@ -8,7 +8,7 @@ import "./blog.css";
 /** The frame around the blog index and every post: a plain top bar, the page, and the site footer. */
 export function BlogShell({ children, onIndex = false }: { children: ReactNode; onIndex?: boolean }) {
   return (
-    <div className="blog">
+    <div data-always-dark="" className="blog">
       <header className="blog-bar">
         <div className="blog-wrap blog-bar-in">
           <Link href="/" className="blog-logo-link">

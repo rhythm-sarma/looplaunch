@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import type { User } from "@supabase/supabase-js";
 import { createSupabaseBrowserClient } from "./supabase-browser";
 import { hasSupabaseAuthConfig } from "./config";
@@ -14,8 +14,26 @@ import { hasSupabaseAuthConfig } from "./config";
 // Only ever set in the browser (the callback below), and undefined during hydration, so it can't mismatch.
 let lastKnown: User | null | undefined;
 
+// Profile details being saved right now: every bar shows them before Supabase answers.
+let saving: Record<string, unknown> | null = null;
+const watchers = new Set<() => void>();
+const watch = (onChange: () => void) => {
+  watchers.add(onChange);
+  return () => {
+    watchers.delete(onChange);
+  };
+};
+
+/** Shows these details while they're being saved. Call with null once they're saved, or if that failed. */
+export function showWhileSaving(details: Record<string, unknown> | null) {
+  saving = details;
+  watchers.forEach((onChange) => onChange());
+}
+
 export function useAuthUser(): User | null | undefined {
-  const [user, setUser] = useState<User | null | undefined>(() => lastKnown);
+  const [known, setUser] = useState<User | null | undefined>(() => lastKnown);
+  const details = useSyncExternalStore(watch, () => saving, () => null);
+  const user = useMemo(() => (known && details ? { ...known, user_metadata: { ...known.user_metadata, ...details } } : known), [known, details]);
 
   useEffect(() => {
     // Without the Supabase settings, login is off: skip the subscription (see the return below).

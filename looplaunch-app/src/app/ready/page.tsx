@@ -13,7 +13,7 @@ export default function ReadyPage() {
           alt="Loop Launch"
           width={210}
           height={70}
-          className="h-auto w-auto max-h-[70px] object-contain"
+          className="ll-logo h-auto w-auto max-h-[70px] object-contain"
           priority
         />
       </div>

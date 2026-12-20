@@ -7,13 +7,15 @@
  */
 
 import type { PostgrestError, SupabaseClient } from "@supabase/supabase-js";
+import { sharedCache } from "@/lib/cache/shared-cache";
 import { getSupabase } from "@/lib/db/supabase";
 import type { Board, BoardEntry } from "./types";
 import type { WaitlistDetails } from "./details";
 
 export const BOARD_SIZE = 10;
-// The board is read on every page view; a few seconds' reuse keeps that off the database.
-const BOARD_CACHE_MS = 10_000;
+// The board is read on every page view and only changes when someone joins, which clears it here.
+// The minute is for changes made in the Supabase dashboard.
+const BOARD_CACHE_MS = 60_000;
 
 /** The game columns aren't in the database yet: migration 008 hasn't been run. */
 export class BoardNotSetUpError extends Error {}
@@ -267,13 +269,10 @@ export function waitlistStore(): WaitlistStore | null {
   return createMemoryStore((globalForWaitlist.__waitlistMemory ??= new Map()));
 }
 
-let cachedBoard: { board: Board; at: number } | null = null;
+const boards = sharedCache<Board>("waitlist-board", { ttlMs: BOARD_CACHE_MS });
 
-export async function readBoard(store: WaitlistStore): Promise<Board> {
-  if (cachedBoard && Date.now() - cachedBoard.at < BOARD_CACHE_MS) return cachedBoard.board;
-  const board = await store.board();
-  cachedBoard = { board, at: Date.now() };
-  return board;
+export function readBoard(store: WaitlistStore): Promise<Board> {
+  return boards.read("board", () => store.board());
 }
 
 export interface JoinInput {
@@ -342,20 +341,23 @@ export async function joinWaitlist(store: WaitlistStore, input: JoinInput): Prom
   }
 
   if (alreadyJoined) {
-    if (input.details) await store.fillDetails(row.id, input.details);
-    if (input.industry) await store.fillIndustry(row.id, input.industry);
-    if (input.whatsapp) await store.fillWhatsapp(row.id, input.whatsapp);
-    if (!row.first_name) {
-      await store.claimName(row.id, input.firstName, now);
-      row = { ...row, first_name: input.firstName };
-    }
-    if (input.timeMs !== null && (await store.saveFirstTime(row.id, input.timeMs, now))) {
+    // Each fills in a different column, so they go together instead of waiting for one another.
+    const { id, first_name: name } = row;
+    const [savedTime] = await Promise.all([
+      input.timeMs !== null && store.saveFirstTime(id, input.timeMs, now),
+      input.details && store.fillDetails(id, input.details),
+      input.industry && store.fillIndustry(id, input.industry),
+      input.whatsapp && store.fillWhatsapp(id, input.whatsapp),
+      !name && store.claimName(id, input.firstName, now),
+    ]);
+    if (!name) row = { ...row, first_name: input.firstName };
+    if (savedTime) {
       improved = true;
       row = { ...row, best_time_ms: input.timeMs, best_time_at: now };
     }
   }
 
-  cachedBoard = null;
+  boards.drop("board");
   const best = row.best_time_ms;
   const bestAt = row.best_time_at;
   const [board, rank] = await Promise.all([

@@ -8,6 +8,8 @@
  *   **TUE:** …
  */
 
+import { stripMarks } from "@/lib/intelligence/humanize";
+
 export const PLAN_SEND_HOURS = [6, 7, 8, 9, 10, 11];
 export const DEFAULT_PLAN_HOUR = 8;
 /** Fewer than this and it isn't a day-by-day plan worth a week of emails. */
@@ -83,13 +85,12 @@ const DAY_LINE =
 
 /** Markdown out, so the step reads cleanly in an email subject and body. */
 function plainText(markdown: string): string {
-  const text = markdown
-    .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
-    .replace(/\*\*|__|`/g, "")
-    .replace(/(^|\s)\*(\S)/g, "$1$2")
-    .replace(/(\S)\*(\s|$)/g, "$1$2")
-    .replace(/\s+/g, " ")
-    .trim();
+  const text = stripMarks(
+    markdown
+      .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
+      .replace(/`/g, "")
+      .replace(/\s+/g, " ")
+  );
   return text.length > MAX_STEP_LENGTH ? `${text.slice(0, MAX_STEP_LENGTH - 1).trimEnd()}…` : text;
 }
 

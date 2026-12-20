@@ -3,6 +3,7 @@
  * with the service key only: row level security has no policies, so no browser can reach the tokens.
  */
 
+import { sharedCache } from "@/lib/cache/shared-cache";
 import { getSupabase } from "@/lib/db/supabase";
 import { DEFAULT_SEND_HOUR, safeTimeZone } from "./agenda";
 import type { AgendaChannel, CalendarConnection, ConnectionStatus } from "./types";
@@ -59,8 +60,25 @@ function logError(action: string, error: { code?: string; message: string }) {
   console.error(`[Calendar] ${action} failed:`, error.message);
 }
 
+// Read whenever Settings opens, changed about once a day. Every change below drops it.
+const found = sharedCache<CalendarConnection | null | undefined>("calendar-connections", { ttlMs: 5 * 60_000, keep: (connection) => connection !== undefined });
+
+/** Runs a change to some people's rows, forgetting what was read about them before and after it. */
+async function changing<T>(userIds: string[], change: () => PromiseLike<T>): Promise<T> {
+  userIds.forEach(found.drop);
+  try {
+    return await change();
+  } finally {
+    userIds.forEach(found.drop);
+  }
+}
+
 /** The person's connection, null if they have none, or undefined if the database can't be read. */
-export async function findConnection(userId: string): Promise<CalendarConnection | null | undefined> {
+export function findConnection(userId: string): Promise<CalendarConnection | null | undefined> {
+  return found.read(userId, () => readConnection(userId));
+}
+
+async function readConnection(userId: string): Promise<CalendarConnection | null | undefined> {
   const db = getSupabase();
   if (!db) return undefined;
   const { data, error } = await db.from(TABLE).select(COLUMNS).eq("user_id", userId).maybeSingle();
@@ -79,16 +97,16 @@ export async function findStoredConnection(userId: string): Promise<StoredConnec
   return data ? toStored(data as Row) : null;
 }
 
-/** Everyone whose agenda might be due. The time check happens in code, per time zone. */
-export async function listActiveConnections(): Promise<StoredConnection[]> {
+/** Everyone whose agenda might be due, without their tokens. The time check happens in code, per time zone. */
+export async function listActiveConnections(): Promise<(CalendarConnection & { userId: string })[]> {
   const db = getSupabase();
   if (!db) return [];
-  const { data, error } = await db.from(TABLE).select(`${COLUMNS}, refresh_token`).eq("status", "active");
+  const { data, error } = await db.from(TABLE).select(COLUMNS).eq("status", "active");
   if (error) {
     logError("Listing connections", error);
     return [];
   }
-  return (data as Row[]).map(toStored);
+  return (data as Omit<Row, "refresh_token">[]).map((row) => ({ ...toConnection(row), userId: row.user_id }));
 }
 
 /**
@@ -104,18 +122,20 @@ export async function saveConnection(input: {
 }): Promise<boolean> {
   const db = getSupabase();
   if (!db) return false;
-  const { error } = await db.from(TABLE).upsert(
-    {
-      user_id: input.userId,
-      google_email: input.googleEmail,
-      refresh_token: input.encryptedToken,
-      scopes: input.scopes,
-      time_zone: input.timeZone,
-      status: "active",
-      last_error: null,
-      updated_at: new Date().toISOString(),
-    },
-    { onConflict: "user_id" }
+  const { error } = await changing([input.userId], () =>
+    db.from(TABLE).upsert(
+      {
+        user_id: input.userId,
+        google_email: input.googleEmail,
+        refresh_token: input.encryptedToken,
+        scopes: input.scopes,
+        time_zone: input.timeZone,
+        status: "active",
+        last_error: null,
+        updated_at: new Date().toISOString(),
+      },
+      { onConflict: "user_id" }
+    )
   );
   if (error) logError("Saving a connection", error);
   return !error;
@@ -127,12 +147,14 @@ export async function updatePreferences(
 ): Promise<CalendarConnection | null> {
   const db = getSupabase();
   if (!db) return null;
-  const { data, error } = await db
-    .from(TABLE)
-    .update({ send_hour: prefs.sendHour, channel: prefs.channel, whatsapp: prefs.whatsapp, updated_at: new Date().toISOString() })
-    .eq("user_id", userId)
-    .select(COLUMNS)
-    .maybeSingle();
+  const { data, error } = await changing([userId], () =>
+    db
+      .from(TABLE)
+      .update({ send_hour: prefs.sendHour, channel: prefs.channel, whatsapp: prefs.whatsapp, updated_at: new Date().toISOString() })
+      .eq("user_id", userId)
+      .select(COLUMNS)
+      .maybeSingle()
+  );
   if (error) logError("Saving preferences", error);
   return data ? toConnection(data as Omit<Row, "refresh_token">) : null;
 }
@@ -140,42 +162,47 @@ export async function updatePreferences(
 export async function deleteConnection(userId: string): Promise<boolean> {
   const db = getSupabase();
   if (!db) return false;
-  const { error } = await db.from(TABLE).delete().eq("user_id", userId);
+  const { error } = await changing([userId], () => db.from(TABLE).delete().eq("user_id", userId));
   if (error) logError("Deleting a connection", error);
   return !error;
 }
 
 /**
- * Take today's send for this person, so two overlapping cron runs can't both send it.
- * True only for the run whose update changed the row.
+ * Take today's send for these people, so two overlapping cron runs can't both send it. Returns
+ * the connections this run got: one query to claim and read them all.
  */
-export async function claimDailySend(userId: string, date: string): Promise<boolean> {
+export async function claimDailySends(userIds: string[], date: string): Promise<StoredConnection[]> {
   const db = getSupabase();
-  if (!db) return false;
-  const { data, error } = await db
-    .from(TABLE)
-    .update({ last_sent_on: date })
-    .eq("user_id", userId)
-    .eq("status", "active")
-    .or(`last_sent_on.is.null,last_sent_on.neq.${date}`)
-    .select("user_id");
-  if (error) logError("Claiming a send", error);
-  return Boolean(data?.length);
+  if (!db || !userIds.length) return [];
+  const { data, error } = await changing(userIds, () =>
+    db
+      .from(TABLE)
+      .update({ last_sent_on: date })
+      .in("user_id", userIds)
+      .eq("status", "active")
+      .or(`last_sent_on.is.null,last_sent_on.neq.${date}`)
+      .select(`${COLUMNS}, refresh_token`)
+  );
+  if (error) logError("Claiming sends", error);
+  return ((data ?? []) as Row[]).map(toStored);
 }
 
-/** After a send: record success, or hand the day back so the next run tries again. */
-export async function recordSend(userId: string, result: { ok: true } | { ok: false; error: string; previousDate: string | null }) {
+/** After the sends that worked, all together. */
+export async function recordSent(userIds: string[]) {
+  const db = getSupabase();
+  if (!db || !userIds.length) return;
+  const now = new Date().toISOString();
+  const { error } = await changing(userIds, () => db.from(TABLE).update({ last_sent_at: now, last_error: null, updated_at: now }).in("user_id", userIds));
+  if (error) logError("Recording a send", error);
+}
+
+/** A send that didn't go out: hand the day back so the next run tries again. */
+export async function recordNotSent(userId: string, reason: string, previousDate: string | null) {
   const db = getSupabase();
   if (!db) return;
-  const now = new Date().toISOString();
-  const { error } = await db
-    .from(TABLE)
-    .update(
-      result.ok
-        ? { last_sent_at: now, last_error: null, updated_at: now }
-        : { last_sent_on: result.previousDate, last_error: result.error.slice(0, 500), updated_at: now }
-    )
-    .eq("user_id", userId);
+  const { error } = await changing([userId], () =>
+    db.from(TABLE).update({ last_sent_on: previousDate, last_error: reason.slice(0, 500), updated_at: new Date().toISOString() }).eq("user_id", userId)
+  );
   if (error) logError("Recording a send", error);
 }
 
@@ -183,9 +210,11 @@ export async function recordSend(userId: string, result: { ok: true } | { ok: fa
 export async function markNeedsReconnect(userId: string, reason: string) {
   const db = getSupabase();
   if (!db) return;
-  const { error } = await db
-    .from(TABLE)
-    .update({ status: "reconnect", last_error: reason.slice(0, 500), updated_at: new Date().toISOString() })
-    .eq("user_id", userId);
+  const { error } = await changing([userId], () =>
+    db
+      .from(TABLE)
+      .update({ status: "reconnect", last_error: reason.slice(0, 500), updated_at: new Date().toISOString() })
+      .eq("user_id", userId)
+  );
   if (error) logError("Marking a connection for reconnect", error);
 }

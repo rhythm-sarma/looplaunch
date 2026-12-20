@@ -32,15 +32,15 @@ export function OtpInput({ value, onChange, onComplete, length = 6, disabled, au
         slotSize={46}
         gap={10}
         radius={12}
-        accentColor="#F4F4F5"
-        inkColor="#F4F4F5"
-        slotColor="#1E1E24"
-        ringColor="#3A3A44"
-        focusColor="#8B5CF6"
-        digitColor="#09090B"
-        dangerColor="#F87171"
-        successColor="#34D399"
-        onSuccessColor="#04210F"
+        accentColor="var(--c-ink)"
+        inkColor="var(--c-ink)"
+        slotColor="var(--c-field)"
+        ringColor="var(--c-line-hover)"
+        focusColor="var(--c-violet)"
+        digitColor="var(--c-page)"
+        dangerColor="var(--c-danger)"
+        successColor="var(--c-ok)"
+        onSuccessColor="var(--c-on-ok)"
         ariaLabel={`${length}-digit code`}
       />
     </div>

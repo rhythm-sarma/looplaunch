@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
-import { humanizeMessage, stripDashes } from "../humanize";
+import { humanizeMessage, stripDashes, stripMarks } from "../humanize";
 
 describe("stripDashes", () => {
   test("day-by-day lines take a colon after the bold day", () => {
@@ -80,5 +80,21 @@ describe("humanizeMessage", () => {
 
     const question = { id: "q", role: "user" as const, content: "A — B", timestamp: "" };
     assert.equal(humanizeMessage(question), question);
+  });
+});
+
+describe("stripMarks", () => {
+  test("takes out bold, italics and the star an italic leaves against punctuation", () => {
+    assert.equal(
+      stripMarks('Change it to an outcome (e.g., *"We build agents that handle 80% of support automatically."*).'),
+      'Change it to an outcome (e.g., "We build agents that handle 80% of support automatically.").'
+    );
+    assert.equal(stripMarks("**Batch 07** is *once*."), "Batch 07 is once.");
+    assert.equal(stripMarks('ends "here"*'), 'ends "here"');
+  });
+
+  test("leaves a star between digits and plain text alone", () => {
+    assert.equal(stripMarks("A 2*3 grid"), "A 2*3 grid");
+    assert.equal(stripMarks("No marks here."), "No marks here.");
   });
 });

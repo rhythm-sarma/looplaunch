@@ -29,11 +29,11 @@ export function PipelineStrip({ status, labelled = false }: PipelineStripProps) 
             <span
               aria-hidden="true"
               className={`block h-1 rounded-full ${
-                finished ? "bg-[#8B5CF6]" : current ? "bg-[#8B5CF6]/40" : "bg-[#2A2A30]"
+                finished ? "bg-violet" : current ? "bg-violet/40" : "bg-hover-strong"
               }`}
             />
             {labelled ? (
-              <span className={`block mt-2 text-[12px] leading-4 ${finished || !status ? "text-[#D4D4D8]" : "text-[#8B8B94]"}`}>
+              <span className={`block mt-2 text-[12px] leading-4 ${finished || !status ? "text-body" : "text-muted"}`}>
                 {stage}
               </span>
             ) : (

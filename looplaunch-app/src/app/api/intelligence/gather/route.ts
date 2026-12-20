@@ -2,7 +2,7 @@
  * POST /api/intelligence/gather
  *
  * Main intelligence pipeline endpoint. Receives the onboarding answers and runs:
- * 1. Crawl the website (Crawl4AI, or the built-in fetch crawler)
+ * 1. Crawl the website (the built-in fetch crawler)
  * 2. Business profile: what they sell, to whom, and where (Gemini, from the crawled pages and
  *    the optional pitch deck the founder uploaded)
  * 3. Search Intel research (src/lib/research/orchestrator.ts): competitors, competitor ads,
@@ -16,8 +16,7 @@
 
 import { NextResponse } from "next/server";
 import { rejectIfNoAccess } from "@/lib/auth/team-guard";
-import { getCurrentUser } from "@/lib/auth/supabase-server";
-import type { CrawlResult, GatherResponse, MarketIntelligence, OnboardingInput, PitchDeckUpload } from "@/lib/intelligence/types";
+import type { CrawlResult, GatherResponse, MarketIntelligence, OnboardingInput, PipelineStatus, PitchDeckUpload } from "@/lib/intelligence/types";
 import { cleanDeckText } from "@/lib/deck/extract";
 import { createSession, updateSession, updateStatus } from "@/lib/intelligence/store";
 import { crawlWebsite, crawlResultToText } from "@/lib/crawler/website-crawler";
@@ -75,9 +74,12 @@ function readPitchDeck(body: unknown): PitchDeckUpload | null {
 // ──────────────────────────────────────────────
 
 async function runPipeline(sessionId: string, input: OnboardingInput, deckText?: string) {
+  // What the wait screen says. The research doesn't wait for it to be saved: saves of one analysis
+  // keep their order (store.ts), and the screen reads the copy in memory.
+  const say = (status: PipelineStatus, statusMessage: string) => void updateStatus(sessionId, status, statusMessage);
   try {
     // ─── STAGE 1: Crawl the website ───
-    await updateStatus(sessionId, "crawling_company", "Reading your website...");
+    say("crawling_company", "Reading your website...");
     let companyCrawl: CrawlResult;
     try {
       companyCrawl = await crawlWebsite(input.website);
@@ -88,14 +90,18 @@ async function runPipeline(sessionId: string, input: OnboardingInput, deckText?:
     const companyText = crawlResultToText(companyCrawl);
 
     // ─── STAGE 2: Business profile ───
-    await updateStatus(sessionId, "analyzing_company", "Working out what you sell, to whom, and where...");
+    say("analyzing_company", "Working out what you sell, to whom, and where...");
     const companyIntel = await buildBusinessProfile(input, companyText, deckText);
     companyIntel.rawCrawlData = companyCrawl;
     input.companyName = companyIntel.name;
-    await updateSession(sessionId, { companyIntelligence: companyIntel, onboardingInput: input });
 
     // ─── STAGE 3: Search Intel research (budgeted, cached, ledgered) ───
-    await updateStatus(sessionId, "crawling_competitors", "Searching Google for your competitors, their ads and your buyers' questions...");
+    void updateSession(sessionId, {
+      companyIntelligence: companyIntel,
+      onboardingInput: input,
+      status: "crawling_competitors",
+      statusMessage: "Searching Google for your competitors, their ads and your buyers' questions...",
+    });
     const research = await runResearch(companyIntel, { sessionId });
     // The ☰ menu's content tools (6 more searches) run alongside the AI writing below, so they
     // add no wait, and are saved before the strategy is written so Loopy can use them.
@@ -103,10 +109,13 @@ async function runPipeline(sessionId: string, input: OnboardingInput, deckText?:
       console.warn("[Pipeline] Content tools research failed:", e instanceof Error ? e.message : e);
       return undefined;
     });
-    await updateSession(sessionId, { competitorIntelligence: research.competitors });
 
     // ─── STAGE 4: Market analysis + AI answers to the buyer questions ───
-    await updateStatus(sessionId, "analyzing_market", "Reading the market evidence...");
+    void updateSession(sessionId, {
+      competitorIntelligence: research.competitors,
+      status: "analyzing_market",
+      statusMessage: "Reading the market evidence...",
+    });
     const searchData: MarketIntelligence = {
       industryOverview: "",
       marketSize: "",
@@ -172,14 +181,14 @@ async function runPipeline(sessionId: string, input: OnboardingInput, deckText?:
         return a ? { ...q, answer: a.answer, tip: a.tip } : q;
       }),
     };
-    await updateSession(sessionId, { marketIntelligence: marketIntel });
 
-    // ─── STAGE 5: Strategic diagnosis (written alongside the market analysis above) ───
-    await updateStatus(sessionId, "diagnosing", "Putting your diagnosis together...");
-    if (diagnosis) await updateSession(sessionId, { diagnosis });
-
-    // ─── DONE ───
-    await updateStatus(sessionId, "ready", "Intelligence gathering complete. Ready for questions.");
+    // ─── DONE ─── (the diagnosis was written alongside the market analysis above)
+    await updateSession(sessionId, {
+      marketIntelligence: marketIntel,
+      ...(diagnosis ? { diagnosis } : {}),
+      status: "ready",
+      statusMessage: "Intelligence gathering complete. Ready for questions.",
+    });
     console.log(`[Pipeline] Session ${sessionId} complete: research ${research.research.status}, ${research.competitors.length} competitors.`);
   } catch (error) {
     const msg = error instanceof Error ? error.message : String(error);
@@ -200,7 +209,8 @@ export async function POST(request: Request) {
   const denied = await rejectIfNoAccess();
   if (denied) return denied;
   // Each analysis spends real searches and AI calls: a limit per person (or address, signed out).
-  const limited = rejectIfTooMany(request, "gather", (await getSignedInClaims())?.userId);
+  const claims = await getSignedInClaims();
+  const limited = rejectIfTooMany(request, "gather", claims?.userId);
   if (limited) return limited;
 
   try {
@@ -222,8 +232,7 @@ export async function POST(request: Request) {
     if (deck) input.pitchDeck = { fileName: deck.fileName, pages: deck.pages, kind: deck.kind };
 
     // Create session and start pipeline asynchronously
-    const user = await getCurrentUser();
-    const session = await createSession(input, user?.id);
+    const session = await createSession(input, claims?.userId);
 
     // Run pipeline in background (don't await: return immediately)
     runPipeline(session.id, input, deck?.text).catch((e) => {

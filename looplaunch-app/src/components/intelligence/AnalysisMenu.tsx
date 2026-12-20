@@ -5,15 +5,17 @@ import { createPortal } from "react-dom";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { AnimatePresence, motion, useReducedMotion, type Variants } from "motion/react";
-import { ChevronDown, Clock, Download, LayoutGrid, LogOut, Mail, Menu, Network, Plus, Settings, UserRound, X } from "lucide-react";
+import { ChevronDown, Clock, Download, FileSpreadsheet, LayoutGrid, LogOut, Mail, Menu, Network, Plus, Settings, UserRound, X } from "lucide-react";
 import { Avatar } from "@/components/auth/Avatar";
 import { LoopyMascot } from "@/components/loopy/LoopyMascot";
 import { FIELD } from "@/components/ui/fields";
 import { MiniTick } from "@/components/ui/MiniTick";
+import type { ProgressState } from "@/components/ui/ProgressButton";
 import { createSupabaseBrowserClient } from "@/lib/auth/supabase-browser";
 import { profileOf } from "@/lib/auth/profile";
 import { useAuthUser } from "@/lib/auth/use-auth-user";
 import type { ContentTool } from "@/lib/intelligence/types";
+import { originOf, type Origin } from "./workspace/ToolCards";
 import { DEFAULT_PLAN_HOUR, PLAN_SEND_HOURS, hourLabel, type PlanEmailData } from "@/lib/plan-email/plan";
 import { toast } from "@/lib/toast";
 import { SIDEBAR_WIDTH, WIDE_QUERY, useIsWide, useMenuDocked } from "./menu-docked";
@@ -35,14 +37,23 @@ interface AnalysisMenuProps {
   /** Index of the answer whose PDF was just saved: its row shows the green tick for a moment */
   pdfDoneIndex?: number | null;
   onDownloadPdf: (index: number) => void;
+  /** The open strategy's plan and scripts, every week in one Excel file */
+  excel?: { weeks: number; state: ProgressState; onDownload: () => void };
   onOpenMindMap: (index: number) => void;
   /** Signed out: show the page's login prompt */
   onNeedLogin: () => void;
   /** Opens the content tools window at one tool */
-  onOpenContent: (tool: ContentTool) => void;
+  onOpenContent: (tool: ContentTool, origin?: Origin) => void;
   /** The analysis is finished, so the content tools can run */
   contentReady: boolean;
 }
+
+// What the server last said about this person's daily emails: the next analysis they open shows it
+// straight away, then checks. Only ever set in the browser.
+let lastPlan: { userId: string; plan: PlanEmailData } | null = null;
+const rememberPlan = (userId: string | undefined, plan: PlanEmailData) => {
+  lastPlan = userId ? { userId, plan } : null;
+};
 
 const noopSubscribe = () => () => {};
 const EASE_OUT = [0.22, 1, 0.36, 1] as const;
@@ -54,9 +65,9 @@ const ROW: Variants = {
 };
 
 const ITEM =
-  "group w-full flex items-start gap-3 px-3 py-2.5 rounded-xl text-left transition-colors cursor-pointer hover:bg-[#1C1C21] disabled:cursor-default disabled:hover:bg-transparent";
+  "group w-full flex items-start gap-3 px-3 py-2.5 rounded-lg text-left transition-colors cursor-pointer hover:bg-field disabled:cursor-default disabled:hover:bg-transparent";
 const ICON =
-  "w-4 h-4 mt-0.5 shrink-0 text-[#8B8B94] group-hover:text-[#D4D4D8] group-disabled:group-hover:text-[#8B8B94] transition-[color,translate,rotate,scale] duration-200";
+  "w-4 h-4 mt-0.5 shrink-0 text-muted group-hover:text-body group-disabled:group-hover:text-muted transition-[color,translate,rotate,scale] duration-200";
 // Each icon reacts its own way when its row is pointed at (never on a disabled row).
 const NUDGE = {
   download: "group-hover:translate-y-[2px] group-disabled:translate-y-0",
@@ -73,14 +84,14 @@ const NUDGE = {
 function ItemText({ title, detail, muted }: { title: ReactNode; detail?: ReactNode; muted?: boolean }) {
   return (
     <span className="flex-1 min-w-0">
-      <span className={`block text-[14px] font-medium ${muted ? "text-[#8B8B94]" : "text-[#F4F4F5]"}`}>{title}</span>
-      {detail && <span className="block mt-0.5 text-[13px] leading-snug text-[#8B8B94]">{detail}</span>}
+      <span className={`block text-[14px] font-medium ${muted ? "text-muted" : "text-ink"}`}>{title}</span>
+      {detail && <span className="block mt-0.5 text-[13px] leading-snug text-muted">{detail}</span>}
     </span>
   );
 }
 
 function SectionLabel({ children }: { children: ReactNode }) {
-  return <p className="px-3 pt-1 pb-1.5 text-[12px] font-medium text-[#71717A] truncate">{children}</p>;
+  return <p className="px-3 pt-1 pb-1.5 text-[12px] font-medium text-dim truncate">{children}</p>;
 }
 
 /** The person's daily-email state, for the menu. Never throws. */
@@ -111,6 +122,7 @@ export function AnalysisMenu({
   pdfIndex,
   pdfDoneIndex = null,
   onDownloadPdf,
+  excel,
   onOpenMindMap,
   onNeedLogin,
   onOpenContent,
@@ -133,7 +145,7 @@ export function AnalysisMenu({
   const drawerShown = drawerOpen && !wide;
 
   // What the server says about this person's daily emails.
-  const [plan, setPlan] = useState<PlanEmailData | null>(null);
+  const [loadedPlan, setLoadedPlan] = useState<PlanEmailData | null>(null);
   const [emailOpen, setEmailOpen] = useState(false);
   const [sendHour, setSendHour] = useState(DEFAULT_PLAN_HOUR);
   const [busy, setBusy] = useState<"start" | "stop" | null>(null);
@@ -141,18 +153,27 @@ export function AnalysisMenu({
   const [justStarted, setJustStarted] = useState(false);
 
   const userId = user?.id;
+  const plan = loadedPlan ?? (lastPlan && lastPlan.userId === userId ? lastPlan.plan : null);
+  const setPlan = useCallback(
+    (next: PlanEmailData) => {
+      rememberPlan(userId, next);
+      setLoadedPlan(next);
+    },
+    [userId]
+  );
+  // While a change is on its way the screen already shows it: an answer that left before it is old news.
+  const changing = useRef(false);
   // The sidebar is on screen from the start, so it loads as soon as we know who's here.
   useEffect(() => {
     if (!userId || !sidebarShown) return;
     let live = true;
     loadMenuState().then((s) => {
-      if (!live) return;
-      setPlan(s.plan);
+      if (live && !changing.current) setPlan(s.plan);
     });
     return () => {
       live = false;
     };
-  }, [userId, sidebarShown]);
+  }, [userId, sidebarShown, setPlan]);
 
   const toggle = () => {
     if (window.matchMedia(WIDE_QUERY).matches) {
@@ -161,7 +182,9 @@ export function AnalysisMenu({
     }
     setDrawerOpen(true);
     if (user)
-      void loadMenuState().then((s) => setPlan(s.plan));
+      void loadMenuState().then((s) => {
+        if (!changing.current) setPlan(s.plan);
+      });
   };
 
   /** After an action that takes over the screen: the slide-over closes, the sidebar stays. */
@@ -191,17 +214,27 @@ export function AnalysisMenu({
   const subscription = plan?.subscription ?? null;
   const onThisPlan = subscription?.sessionId === sessionId;
 
+  // Starting and stopping show at once. If the server says no, the menu goes back to how it was.
   const startEmails = async () => {
+    const before = plan;
+    const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    changing.current = true;
     setBusy("start");
+    setPlan({ available: true, subscription: { sessionId, company: companyName, totalSteps: 7, sentSteps: 0, sendHour, timeZone, status: "active" } });
+    const takeBack = (description: string) => {
+      if (before) setPlan(before);
+      setEmailOpen(true);
+      toast("Daily emails didn't start", { description, tone: "error" });
+    };
     try {
       const res = await fetch("/api/plan-email", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ sessionId, sendHour, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone }),
+        body: JSON.stringify({ sessionId, sendHour, timeZone }),
       });
       const json = (await res.json().catch(() => ({}))) as { subscription?: PlanEmailData["subscription"]; error?: string };
       if (!res.ok || !json.subscription) {
-        toast("Daily emails didn't start", { description: json.error || "Please try again in a minute.", tone: "error" });
+        takeBack(json.error || "Please try again in a minute.");
         return;
       }
       setPlan({ available: true, subscription: json.subscription });
@@ -212,22 +245,29 @@ export function AnalysisMenu({
         description: `Check ${profile?.email ?? "your email"}. Day 2 arrives tomorrow at ${hourLabel(sendHour)}.`,
         tone: "success",
       });
+    } catch {
+      takeBack("Check your connection and try again.");
     } finally {
+      changing.current = false;
       setBusy(null);
     }
   };
 
   const stopEmails = async () => {
+    if (!plan) return;
+    const before = plan;
+    changing.current = true;
     setBusy("stop");
+    setPlan({ ...plan, subscription: null });
     try {
       const res = await fetch("/api/plan-email/stop", { method: "POST" });
-      if (!res.ok) {
-        toast("Couldn't stop them", { description: "Please try again.", tone: "error" });
-        return;
-      }
-      setPlan((p) => (p ? { ...p, subscription: null } : p));
+      if (!res.ok) throw new Error();
       toast("Daily emails stopped", { description: "You won't get any more plan emails." });
+    } catch {
+      setPlan(before);
+      toast("Couldn't stop them", { description: "They're still on. Please try again.", tone: "error" });
     } finally {
+      changing.current = false;
       setBusy(null);
     }
   };
@@ -237,6 +277,7 @@ export function AnalysisMenu({
     if (!latest) return "Once your 7-day strategy is ready.";
     if (!plan) return undefined;
     if (!plan.available) return "Coming soon.";
+    if (busy === "start") return "Loopy is writing your day 1 email. It takes a moment.";
     if (onThisPlan && subscription?.status === "active")
       return `Day ${subscription.sentSteps + 1} of ${subscription.totalSteps} arrives at ${hourLabel(subscription.sendHour)}.`;
     if (onThisPlan && subscription?.status === "done") return `All ${subscription.totalSteps} days sent. Start again?`;
@@ -280,7 +321,7 @@ export function AnalysisMenu({
                 className={ITEM}
               >
                 {pdfIndex === s.index ? (
-                  <span className="w-4 h-4 mt-0.5 shrink-0 border-2 border-[#B4B4BC] border-t-transparent rounded-full animate-spin" aria-hidden="true" />
+                  <span className="w-4 h-4 mt-0.5 shrink-0 border-2 border-soft border-t-transparent rounded-full animate-spin" aria-hidden="true" />
                 ) : pdfDoneIndex === s.index ? (
                   <MiniTick size={16} className="mt-0.5" />
                 ) : (
@@ -295,6 +336,18 @@ export function AnalysisMenu({
           ))
         )}
 
+        {excel && (
+          <motion.div variants={ROW}>
+            <button type="button" onClick={() => (user ? excel.onDownload() : needLogin())} disabled={excel.state !== "idle"} aria-busy={excel.state === "busy"} className={ITEM}>
+              {excel.state === "done" ? <MiniTick size={16} className="mt-0.5" /> : <FileSpreadsheet className={ICON} aria-hidden="true" />}
+              <ItemText
+                title={excel.state === "busy" ? "Making your Excel file…" : excel.state === "done" ? "Downloaded" : "Download Excel"}
+                detail={excel.weeks > 1 ? `${excel.weeks} weeks in one file` : undefined}
+              />
+            </button>
+          </motion.div>
+        )}
+
         {/* Daily plan email */}
         <motion.div variants={ROW}>
           {emailOn ? (
@@ -305,7 +358,7 @@ export function AnalysisMenu({
               animate={{ opacity: 1, y: 0 }}
               transition={{ duration: 0.3, ease: EASE_OUT }}
             >
-              {justStarted ? <MiniTick size={16} className="mt-0.5" /> : <Mail className="w-4 h-4 mt-0.5 shrink-0 text-[#34D399]" aria-hidden="true" />}
+              {justStarted ? <MiniTick size={16} className="mt-0.5" /> : <Mail className="w-4 h-4 mt-0.5 shrink-0 text-ok" aria-hidden="true" />}
               <ItemText title={justStarted ? "Day 1 is on its way" : "Daily emails are on"} detail={emailDetail()} />
             </motion.div>
           ) : (
@@ -320,21 +373,21 @@ export function AnalysisMenu({
               <ItemText title="Email me each day's step" detail={emailDetail()} muted={emailDisabled} />
               {user && !emailDisabled && (
                 <ChevronDown
-                  className={`w-4 h-4 mt-0.5 shrink-0 text-[#71717A] transition-transform duration-200 ${emailOpen ? "rotate-180" : ""}`}
+                  className={`w-4 h-4 mt-0.5 shrink-0 text-dim transition-transform duration-200 ${emailOpen ? "rotate-180" : ""}`}
                   aria-hidden="true"
                 />
               )}
             </button>
           )}
-          {emailOn && (
+          {emailOn && busy !== "start" && (
             <div className="pl-10 pr-3 pb-2">
               <button
                 type="button"
                 onClick={stopEmails}
                 disabled={busy !== null}
-                className="text-[13px] text-[#B4B4BC] hover:text-white underline underline-offset-2 cursor-pointer disabled:opacity-60"
+                className="text-[13px] text-soft hover:text-strong underline underline-offset-2 cursor-pointer disabled:opacity-60"
               >
-                {busy === "stop" ? "Stopping…" : "Stop daily emails"}
+                Stop daily emails
               </button>
             </div>
           )}
@@ -348,12 +401,12 @@ export function AnalysisMenu({
                 transition={{ duration: 0.24, ease: EASE_OUT }}
                 className="overflow-hidden"
               >
-                <div className="mx-3 mb-2 mt-1 rounded-xl bg-[#141418] border border-[#1F1F24] p-3.5">
-                  <p className="text-[13px] leading-relaxed text-[#B4B4BC]">
+                <div className="mx-3 mb-2 mt-1 rounded-lg bg-tile border border-hair p-3.5">
+                  <p className="text-[13px] leading-relaxed text-soft">
                     Every morning for 7 days: that day&apos;s step with exactly how to do it, sent to{" "}
-                    <span className="text-[#F4F4F5] break-all">{profile?.email}</span>. Day 1 arrives right away.
+                    <span className="text-ink break-all">{profile?.email}</span>. Day 1 arrives right away.
                   </p>
-                  <label htmlFor={`plan-email-hour-${sidebarShown ? "side" : "drawer"}`} className="block mt-3 mb-1.5 text-[13px] font-medium text-[#D4D4D8]">
+                  <label htmlFor={`plan-email-hour-${sidebarShown ? "side" : "drawer"}`} className="block mt-3 mb-1.5 text-[13px] font-medium text-body">
                     Send it at
                   </label>
                   <div className="relative">
@@ -369,15 +422,15 @@ export function AnalysisMenu({
                         </option>
                       ))}
                     </select>
-                    <ChevronDown className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 w-4 h-4 text-[#8B8B94]" aria-hidden="true" />
+                    <ChevronDown className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted" aria-hidden="true" />
                   </div>
                   <button
                     type="button"
                     onClick={startEmails}
                     disabled={busy !== null}
-                    className="mt-3 w-full h-10 rounded-full bg-[#F4F4F5] text-[#09090B] text-[14px] font-semibold hover:bg-white active:scale-[0.98] transition disabled:opacity-60 disabled:cursor-progress cursor-pointer"
+                    className="mt-3 w-full h-10 rounded-full bg-ink text-page text-[14px] font-semibold hover:bg-strong active:scale-[0.98] transition disabled:opacity-60 disabled:cursor-progress cursor-pointer"
                   >
-                    {busy === "start" ? "Writing your day 1 guide…" : subscription?.status === "active" && !onThisPlan ? "Switch to this plan" : "Start daily emails"}
+                    {subscription?.status === "active" && !onThisPlan ? "Switch to this plan" : "Start daily emails"}
                   </button>
                 </div>
               </motion.div>
@@ -406,10 +459,11 @@ export function AnalysisMenu({
         <motion.div variants={ROW}>
           <button
             type="button"
-            onClick={() => {
+            onClick={(e) => {
               if (!user) return needLogin();
+              const origin = originOf(e.currentTarget);
               closeDrawer();
-              onOpenContent("time");
+              onOpenContent("time", origin);
             }}
             disabled={Boolean(user) && !contentReady}
             className={ITEM}
@@ -419,7 +473,7 @@ export function AnalysisMenu({
           </button>
         </motion.div>
 
-        <div className="h-px bg-[#1C1C21] mx-3 my-3" aria-hidden="true" />
+        <div className="h-px bg-field mx-3 my-3" aria-hidden="true" />
 
         {/* ─── Getting around ─── */}
         <motion.div variants={ROW}>
@@ -439,14 +493,14 @@ export function AnalysisMenu({
       </motion.div>
 
       {/* ─── Bottom: the account ─── */}
-      <div className="shrink-0 border-t border-[#1C1C21] p-2 pb-[max(0.5rem,env(safe-area-inset-bottom))]">
+      <div className="shrink-0 border-t border-edge p-2 pb-[max(0.5rem,env(safe-area-inset-bottom))]">
         {profile ? (
           <>
             <div className="flex items-center gap-3 px-3 pt-2 pb-2.5">
               <Avatar profile={profile} size={36} />
               <div className="min-w-0">
-                <p className="text-[14px] font-semibold text-[#F4F4F5] truncate">{profile.name}</p>
-                <p className="text-[13px] text-[#8B8B94] truncate">{profile.email}</p>
+                <p className="text-[14px] font-semibold text-ink truncate">{profile.name}</p>
+                <p className="text-[13px] text-muted truncate">{profile.email}</p>
               </div>
             </div>
             <Link href="/profile#settings-profile" onClick={() => setDrawerOpen(false)} className={`${ITEM} py-2`}>
@@ -466,11 +520,11 @@ export function AnalysisMenu({
           <div className="p-2">
             <Link
               href={`/login?next=${encodeURIComponent(`/intelligence?session=${sessionId}`)}`}
-              className="flex items-center justify-center w-full h-10 rounded-full bg-[#F4F4F5] text-[#09090B] text-[14px] font-semibold hover:bg-white active:scale-[0.98] transition"
+              className="flex items-center justify-center w-full h-10 rounded-full bg-ink text-page text-[14px] font-semibold hover:bg-strong active:scale-[0.98] transition"
             >
               Log in
             </Link>
-            <p className="mt-2 text-center text-[12px] text-[#8B8B94]">To save this plan and get it by email.</p>
+            <p className="mt-2 text-center text-[12px] text-muted">To save this plan and get it by email.</p>
           </div>
         )}
       </div>
@@ -486,7 +540,7 @@ export function AnalysisMenu({
           id="analysis-menu"
           aria-label="Menu"
           data-lenis-prevent
-          className="fixed z-30 left-0 top-14 bottom-0 flex flex-col bg-[#09090B] border-r border-[#1C1C21]"
+          className="fixed z-30 left-0 top-14 bottom-0 flex flex-col bg-page border-r border-edge"
           style={{ width: SIDEBAR_WIDTH }}
           initial={{ x: reduce ? 0 : -SIDEBAR_WIDTH, opacity: reduce ? 0 : 1 }}
           animate={{ x: 0, opacity: 1 }}
@@ -505,7 +559,7 @@ export function AnalysisMenu({
       {drawerShown && (
         <motion.div
           key="analysis-menu-scrim"
-          className="fixed inset-0 z-60 bg-black/60"
+          className="fixed inset-0 z-60 bg-scrim-soft"
           initial={{ opacity: 0 }}
           animate={{ opacity: 1, transition: { duration: 0.2 } }}
           exit={{ opacity: 0, transition: { duration: 0.2 } }}
@@ -521,23 +575,23 @@ export function AnalysisMenu({
           aria-modal="true"
           aria-label="Menu"
           data-lenis-prevent
-          className="fixed z-60 left-0 top-0 bottom-0 w-[min(340px,88vw)] flex flex-col bg-[#0E0E11] border-r border-[#1F1F24] shadow-[16px_0_48px_rgba(0,0,0,0.5)]"
+          className="fixed z-60 left-0 top-0 bottom-0 w-[min(340px,88vw)] flex flex-col bg-canvas border-r border-hair shadow-[16px_0_48px_rgb(0_0_0/calc(0.5*var(--c-shade)))]"
           initial={{ x: reduce ? 0 : "-100%", opacity: reduce ? 0 : 1 }}
           animate={{ x: 0, opacity: 1 }}
           exit={{ x: reduce ? 0 : "-100%", opacity: reduce ? 0 : 1, transition: { duration: 0.2, ease: [0.55, 0.055, 0.675, 0.19] } }}
           transition={{ type: "spring", stiffness: 380, damping: 38 }}
         >
-          <div className="flex items-center justify-between gap-3 h-14 px-4 border-b border-[#1C1C21] shrink-0">
+          <div className="flex items-center justify-between gap-3 h-14 px-4 border-b border-edge shrink-0">
             <div className="flex items-center gap-2 min-w-0">
               <LoopyMascot size={26} mood="still" />
-              <span className="text-[14px] font-semibold text-[#F4F4F5] truncate">Loop Launch</span>
+              <span className="text-[14px] font-semibold text-ink truncate">Loop Launch</span>
             </div>
             <button
               ref={closeRef}
               type="button"
               onClick={closeDrawer}
               aria-label="Close menu"
-              className="w-9 h-9 -mr-1.5 rounded-full flex items-center justify-center text-[#8B8B94] hover:text-white hover:bg-[#1C1C21] transition-colors cursor-pointer"
+              className="w-9 h-9 -mr-1.5 rounded-full flex items-center justify-center text-muted hover:text-strong hover:bg-field transition-colors cursor-pointer"
             >
               <X className="w-4 h-4" />
             </button>
@@ -561,8 +615,8 @@ export function AnalysisMenu({
         aria-controls="analysis-menu"
         aria-label={wide ? (docked ? "Close menu" : "Open menu") : "Open menu"}
         title={wide ? (docked ? "Close menu" : "Open menu") : undefined}
-        className={`w-9 h-9 -ml-2 shrink-0 rounded-full flex items-center justify-center hover:text-[#F4F4F5] hover:bg-[#1C1C21] active:scale-95 transition cursor-pointer ${
-          wide && docked ? "text-[#F4F4F5]" : "text-[#B4B4BC]"
+        className={`w-9 h-9 -ml-2 shrink-0 rounded-full flex items-center justify-center hover:text-ink hover:bg-field active:scale-95 transition cursor-pointer ${
+          wide && docked ? "text-ink" : "text-soft"
         }`}
       >
         <Menu className="w-5 h-5" />

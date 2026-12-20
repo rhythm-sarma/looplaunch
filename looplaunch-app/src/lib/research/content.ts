@@ -274,12 +274,24 @@ function defaultDeps(): ContentResearchDeps {
 
 const failNote = (r: ProviderResult<unknown>) => (r.ok ? "" : r.kind === "quota" ? "out of monthly searches" : r.kind === "not_configured" ? "not set up" : "failed");
 
-export async function runContentResearch(input: {
+interface ContentResearchInput {
   profile: CompanyIntelligence;
   market: SearchMarket;
   sessionId?: string;
   deps?: Partial<ContentResearchDeps>;
-}): Promise<ContentIntel> {
+}
+
+/** The searches and Loopy's hooks and captions, once both are done. */
+export async function runContentResearch(input: ContentResearchInput): Promise<ContentIntel> {
+  return (await startContentResearch(input)).complete;
+}
+
+/**
+ * The same, in two steps, for a page that's waiting: `searched` is everything from Google,
+ * ready in seconds, and `complete` adds Loopy's hooks and captions, which take minutes when
+ * Google's AI is busy. `complete` never rejects: without the ideas it says so in a note.
+ */
+export async function startContentResearch(input: ContentResearchInput): Promise<{ searched: ContentIntel; complete: Promise<ContentIntel> }> {
   const deps: ContentResearchDeps = { ...defaultDeps(), ...input.deps };
   const { market } = input;
   const term = contentTerm(input.profile);
@@ -319,29 +331,11 @@ export async function runContentResearch(input: {
   const keywords = pickKeywords(term, related.ok ? related.data : null, autocomplete.ok ? autocomplete.data.suggestions : []);
   if (!related.ok && !autocomplete.ok) limitations.push(`Keyword searches ${failNote(autocomplete)}.`);
 
-  // Loopy: a post hook per story, and example captions with the keywords
-  let captions: string[] = [];
-  if (stories.length || keywords.length) {
-    try {
-      const ideas = await deps.writeIdeas({
-        company: input.profile,
-        market: { scope: market.scope, country: market.country, searchLocation: market.location, city: market.city, assumed: market.assumed },
-        headlines: stories.map((s) => ({ title: s.title, source: s.source })),
-        keywords: keywords.map((k) => k.phrase),
-      });
-      for (const h of ideas.hooks) if (stories[h.n - 1]) stories[h.n - 1].hook = h.hook;
-      captions = ideas.captions;
-    } catch (e) {
-      console.warn("[Content] Couldn't write hooks and captions:", e instanceof Error ? e.message : e);
-      limitations.push("Loopy couldn't write the post hooks and captions this time.");
-    }
-  }
-
   await ledger.persist();
   const counts = ledger.counts("serpapi");
   console.log(`[Content] "${term}" in ${market.country}: ${counts.network} searches, ${counts.cached} from cache, ${counts.failed} failed.`);
 
-  return {
+  const searched: ContentIntel = {
     term,
     country: market.country,
     timeZone,
@@ -351,7 +345,26 @@ export async function runContentResearch(input: {
     news: stories,
     keywords,
     hashtags: hashtagsOf(term, keywords),
-    captions,
+    captions: [],
     limitations,
   };
+
+  // Loopy: a post hook per story, and example captions with the keywords
+  const addIdeas = async (): Promise<ContentIntel> => {
+    if (!stories.length && !keywords.length) return searched;
+    try {
+      const ideas = await deps.writeIdeas({
+        company: input.profile,
+        market: { scope: market.scope, country: market.country, searchLocation: market.location, city: market.city, assumed: market.assumed },
+        headlines: stories.map((s) => ({ title: s.title, source: s.source })),
+        keywords: keywords.map((k) => k.phrase),
+      });
+      const hooks = new Map(ideas.hooks.map((h) => [h.n, h.hook]));
+      return { ...searched, news: stories.map((s, i) => (hooks.has(i + 1) ? { ...s, hook: hooks.get(i + 1) } : s)), captions: ideas.captions };
+    } catch (e) {
+      console.warn("[Content] Couldn't write hooks and captions:", e instanceof Error ? e.message : e);
+      return { ...searched, limitations: [...limitations, "Loopy couldn't write the post hooks and captions this time."] };
+    }
+  };
+  return { searched, complete: addIdeas() };
 }

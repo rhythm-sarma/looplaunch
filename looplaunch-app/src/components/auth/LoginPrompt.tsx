@@ -53,7 +53,7 @@ export function LoginPrompt({ open, onClose, next, title, description }: LoginPr
     <AnimatePresence>
       {open && (
         <motion.div
-          className="fixed inset-0 z-60 flex items-center justify-center p-4 bg-black/75"
+          className="fixed inset-0 z-60 flex items-center justify-center p-4 bg-scrim"
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
@@ -63,7 +63,7 @@ export function LoginPrompt({ open, onClose, next, title, description }: LoginPr
             role="dialog"
             aria-modal="true"
             aria-labelledby="login-prompt-title"
-            className="relative w-full max-w-[400px] rounded-[20px] bg-[#111114] p-6 sm:p-7"
+            className="relative w-full max-w-[400px] rounded-[20px] bg-surface p-6 sm:p-7"
             initial={{ y: 12, scale: 0.97 }}
             animate={{ y: 0, scale: 1 }}
             exit={{ y: 8, scale: 0.97 }}
@@ -74,17 +74,17 @@ export function LoginPrompt({ open, onClose, next, title, description }: LoginPr
               type="button"
               onClick={onClose}
               aria-label="Close"
-              className="absolute top-3 right-3 w-8 h-8 rounded-full flex items-center justify-center text-[#8B8B94] hover:text-white hover:bg-[#1C1C21] transition-colors cursor-pointer"
+              className="absolute top-3 right-3 w-8 h-8 rounded-full flex items-center justify-center text-muted hover:text-strong hover:bg-field transition-colors cursor-pointer"
             >
               <X className="w-4 h-4" />
             </button>
 
             <div className="flex flex-col items-center text-center">
               <LoopyMascot size={56} />
-              <h2 id="login-prompt-title" className="mt-3 text-[20px] leading-tight font-semibold text-[#F4F4F5]">
+              <h2 id="login-prompt-title" className="mt-3 text-[20px] leading-tight font-semibold text-ink">
                 {title}
               </h2>
-              <p className="mt-2 text-[14px] text-[#B4B4BC] leading-relaxed">{description}</p>
+              <p className="mt-2 text-[14px] text-soft leading-relaxed">{description}</p>
             </div>
 
             <div className="mt-6 space-y-2.5">
@@ -93,13 +93,13 @@ export function LoginPrompt({ open, onClose, next, title, description }: LoginPr
                 {busy ? "Opening Google…" : "Continue with Google"}
               </button>
               <Link href={`/login?next=${encodeURIComponent(next)}`} className={SECONDARY}>
-                <Mail className="w-4 h-4 text-[#B4B4BC]" aria-hidden="true" />
+                <Mail className="w-4 h-4 text-soft" aria-hidden="true" />
                 Continue with email
               </Link>
             </div>
 
             {error && (
-              <p role="alert" className="mt-3 text-center text-[13px] text-[#F87171]">
+              <p role="alert" className="mt-3 text-center text-[13px] text-danger">
                 {error}
               </p>
             )}

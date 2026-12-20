@@ -55,27 +55,27 @@ export function LoopyTip({ content, seed }: LoopyTipProps) {
             animate={{ rotate: 0, y: 0 }}
             transition={{ type: "spring", stiffness: 300, damping: 12, delay: 0.05 }}
           >
-            <LoopyMascot size={60} />
+            <LoopyMascot size={60} lazy />
           </motion.div>
 
-          <div className="relative flex-1 min-w-0 max-w-xl bg-[#1C1C21] rounded-2xl rounded-bl-sm px-4 py-3">
+          <div className="relative flex-1 min-w-0 max-w-xl bg-field rounded-2xl rounded-bl-sm px-4 py-3">
             {/* bubble tail */}
-            <span aria-hidden="true" className="absolute -left-[6px] bottom-3 w-3 h-3 rotate-45 bg-[#1C1C21]" />
+            <span aria-hidden="true" className="absolute -left-[6px] bottom-3 w-3 h-3 rotate-45 bg-field" />
             <div className="flex items-start justify-between gap-3">
               <div className="min-w-0">
-                <span className="block text-[13px] font-medium text-[#B4B4BC] mb-1">Loopy says</span>
-                <p className="text-[14px] leading-relaxed text-[#F4F4F5]">
+                <span className="block text-[13px] font-medium text-soft mb-1">Loopy says</span>
+                <p className="text-[14px] leading-relaxed text-ink">
                   <span className="sr-only">{tip}</span>
                   <span aria-hidden="true">
                     {typed}
-                    {typed.length < tip.length && <span className="inline-block w-[2px] h-[1em] align-[-2px] ml-0.5 bg-[#B4B4BC]" />}
+                    {typed.length < tip.length && <span className="inline-block w-[2px] h-[1em] align-[-2px] ml-0.5 bg-soft" />}
                   </span>
                 </p>
               </div>
               <button
                 type="button"
                 onClick={() => setOpen(false)}
-                className="shrink-0 w-7 h-7 -mr-1.5 -mt-1 rounded-full flex items-center justify-center text-[#8B8B94] hover:text-white hover:bg-[#2A2A30] transition-colors cursor-pointer"
+                className="shrink-0 w-7 h-7 -mr-1.5 -mt-1 rounded-full flex items-center justify-center text-muted hover:text-strong hover:bg-hover-strong transition-colors cursor-pointer"
                 aria-label="Dismiss Loopy's tip"
               >
                 <X className="w-4 h-4" />

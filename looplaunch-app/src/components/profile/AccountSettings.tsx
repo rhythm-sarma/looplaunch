@@ -18,7 +18,7 @@ import { createSupabaseBrowserClient } from "@/lib/auth/supabase-browser";
 import { toast } from "@/lib/toast";
 
 const INPUT = `${FIELD} pr-3.5`;
-const HINT = "text-[13px] leading-relaxed text-[#8B8B94]";
+const HINT = "text-[13px] leading-relaxed text-muted";
 
 type Note = { ok: boolean; text: string } | null;
 
@@ -33,7 +33,7 @@ interface AccountSettingsProps {
 function Message({ note }: { note: Note }) {
   if (!note) return null;
   return (
-    <p key={note.text} className={`ll-swap text-[13px] leading-relaxed ${note.ok ? "text-[#34D399]" : "text-[#F87171]"}`}>
+    <p key={note.text} className={`ll-swap text-[13px] leading-relaxed ${note.ok ? "text-ok" : "text-danger"}`}>
       {note.text}
     </p>
   );
@@ -44,8 +44,8 @@ function Row({ label, value, action, children }: { label: string; value: ReactNo
     <div className="py-5 first:pt-0 last:pb-0">
       <div className="flex items-start justify-between gap-4">
         <div className="min-w-0">
-          <p className="text-[14px] font-medium text-[#F4F4F5]">{label}</p>
-          <div className="mt-1 text-[14px] leading-6 text-[#B4B4BC] break-words">{value}</div>
+          <p className="text-[14px] font-medium text-ink">{label}</p>
+          <div className="mt-1 text-[14px] leading-6 text-soft break-words">{value}</div>
         </div>
         {action}
       </div>
@@ -61,7 +61,7 @@ export function AccountSettings({ email, pendingEmail, usesPassword, usesGoogle 
   return (
     <>
       <SettingsSection id="settings-signin" title="Sign-in and security" description="The email you log in with, your password, and Google.">
-        <div className="divide-y divide-[#1F1F24]">
+        <div className="divide-y divide-hair">
           <EmailRow email={email} pendingEmail={pendingEmail} onChanged={() => router.refresh()} />
           <PasswordRow email={email} usesPassword={usesPassword} onChanged={() => router.refresh()} />
           <Row
@@ -165,7 +165,7 @@ function EmailRow({ email, pendingEmail, onChanged }: { email: string; pendingEm
         <>
           {email}
           {pendingEmail && stage === "closed" && (
-            <span className="block text-[13px] text-[#FBBF24] mt-1">
+            <span className="block text-[13px] text-purple-mark mt-1">
               Waiting for you to confirm the change to {pendingEmail}. Check both inboxes.
             </span>
           )}
@@ -208,13 +208,13 @@ function EmailRow({ email, pendingEmail, onChanged }: { email: string; pendingEm
 
       {(stage === "new-code" || stage === "current-code") && (
         <form onSubmit={confirm} className="mt-5 space-y-4">
-          <p className="text-[14px] text-[#D4D4D8] leading-relaxed">
+          <p className="text-[14px] text-body leading-relaxed">
             {stage === "new-code" ? (
-              <>Enter the 6-digit code we sent to <span className="font-medium text-[#F4F4F5]">{codeFor}</span>.</>
+              <>Enter the 6-digit code we sent to <span className="font-medium text-ink">{codeFor}</span>.</>
             ) : (
               <>
                 One more step: enter the code we sent to your current email,{" "}
-                <span className="font-medium text-[#F4F4F5]">{codeFor}</span>.
+                <span className="font-medium text-ink">{codeFor}</span>.
               </>
             )}
           </p>
@@ -451,7 +451,7 @@ function DeleteAccountSection() {
       danger
       description="Permanently deletes your account, every analysis and chat in it, and your profile. This can't be undone."
     >
-      <p className="text-[14px] leading-6 text-[#B4B4BC]">You&apos;ll be asked to type DELETE before anything is removed.</p>
+      <p className="text-[14px] leading-6 text-soft">You&apos;ll be asked to type DELETE before anything is removed.</p>
       <button
         type="button"
         onClick={() => {

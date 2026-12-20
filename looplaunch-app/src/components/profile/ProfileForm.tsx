@@ -8,6 +8,7 @@ import { Avatar } from "@/components/auth/Avatar";
 import { SettingsSection } from "@/components/profile/SettingsSection";
 import { FIELD, LABEL, PRIMARY_INLINE } from "@/components/ui/fields";
 import { createSupabaseBrowserClient } from "@/lib/auth/supabase-browser";
+import { showWhileSaving } from "@/lib/auth/use-auth-user";
 import { toast } from "@/lib/toast";
 import { AVATAR_COLORS, initialsOf, type ProfileInfo } from "@/lib/auth/profile";
 
@@ -39,20 +40,22 @@ export function ProfileForm({ profile }: { profile: ProfileInfo }) {
     setNote(null);
     const site = website.trim();
     const supabase = createSupabaseBrowserClient();
-    const { error } = await supabase.auth.updateUser({
-      data: {
-        display_name: name.trim(),
-        job_title: jobTitle.trim(),
-        company_name: companyName.trim(),
-        company_website: site ? (/^https?:\/\//i.test(site) ? site : `https://${site}`) : "",
-        avatar_color: color,
-        avatar_mode: usePhoto ? "photo" : "initials",
-      },
-    });
+    const data = {
+      display_name: name.trim(),
+      job_title: jobTitle.trim(),
+      company_name: companyName.trim(),
+      company_website: site ? (/^https?:\/\//i.test(site) ? site : `https://${site}`) : "",
+      avatar_color: color,
+      avatar_mode: usePhoto ? "photo" : "initials",
+    };
+    // The picture and name in the top bar change now; if the save fails they go back.
+    showWhileSaving(data);
+    const { error } = await supabase.auth.updateUser({ data });
     if (!error) {
       // Pages read the profile from the login token: a fresh token carries the new details.
       await supabase.auth.refreshSession();
     }
+    showWhileSaving(null);
     setSaving(false);
     if (error) {
       setNote({ ok: false, text: error.message });
@@ -85,10 +88,10 @@ export function ProfileForm({ profile }: { profile: ProfileInfo }) {
                 aria-label="Avatar"
                 size="sm"
                 radius={999}
-                trackColor="#09090B"
-                thumbColor="#2A2A30"
-                textColor="#B4B4BC"
-                activeTextColor="#F4F4F5"
+                trackColor="var(--c-well)"
+                thumbColor="var(--c-thumb)"
+                textColor="var(--c-soft)"
+                activeTextColor="var(--c-ink)"
               />
             )}
             {!usePhoto && (
@@ -102,7 +105,7 @@ export function ProfileForm({ profile }: { profile: ProfileInfo }) {
                     aria-label={`Colour ${c}`}
                     onClick={() => setColor(c)}
                     className="w-7 h-7 rounded-full flex items-center justify-center hover:scale-110 active:scale-95 transition cursor-pointer"
-                    style={{ background: c, boxShadow: color === c ? `0 0 0 2px #111114, 0 0 0 4px ${c}` : undefined }}
+                    style={{ background: c, boxShadow: color === c ? `0 0 0 2px var(--c-surface), 0 0 0 4px ${c}` : undefined }}
                   >
                     {color === c && <Check className="w-3.5 h-3.5 text-white" aria-hidden="true" />}
                   </button>
@@ -134,8 +137,8 @@ export function ProfileForm({ profile }: { profile: ProfileInfo }) {
           </div>
         </div>
 
-        <h3 className="mt-8 text-[14px] font-medium text-[#F4F4F5]">Your business</h3>
-        <p className="mt-1 text-[14px] text-[#B4B4BC]">We fill in your website when you start a new analysis.</p>
+        <h3 className="mt-8 text-[14px] font-medium text-ink">Your business</h3>
+        <p className="mt-1 text-[14px] text-soft">We fill in your website when you start a new analysis.</p>
         <div className="mt-4 grid gap-4 sm:grid-cols-2">
           <div>
             <label htmlFor="pf-company" className={LABEL}>
@@ -160,7 +163,7 @@ export function ProfileForm({ profile }: { profile: ProfileInfo }) {
 
         <div className="mt-6 flex flex-wrap items-center justify-end gap-3">
           {note && (
-            <span key={note.text} role={note.ok ? "status" : "alert"} className={`ll-swap text-[13px] ${note.ok ? "text-[#34D399]" : "text-[#F87171]"}`}>
+            <span key={note.text} role={note.ok ? "status" : "alert"} className={`ll-swap text-[13px] ${note.ok ? "text-ok" : "text-danger"}`}>
               {note.text}
             </span>
           )}

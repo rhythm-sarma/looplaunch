@@ -52,7 +52,7 @@ export function ResetPasswordForm({ email }: { email: string }) {
         </button>
       </form>
       {error && (
-        <p role="alert" className="mt-4 text-[13px] text-[#F87171] leading-relaxed">
+        <p role="alert" className="mt-4 text-[13px] text-danger leading-relaxed">
           {error}
         </p>
       )}

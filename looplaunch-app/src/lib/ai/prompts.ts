@@ -403,9 +403,6 @@ ${onboardingInput.pitchDeck ? `Pitch deck: they uploaded "${onboardingInput.pitc
   const list = (items: string[] | undefined) => (items && items.length ? items.join("; ") : "Not known");
 
   const market = marketIntel?.research?.market;
-  // TikTok is banned in India, so Indian strategies script Reels and Shorts instead.
-  const india = isIndia(market);
-  const shortVideos = india ? "Reels and Shorts" : "Reels and TikToks";
 
   return `You are the Chief Strategy Officer and Lead Marketing Advisor at Loop Launch. You are in an ONGOING, collaborative strategic advisory conversation with the company founder/executive.
 
@@ -492,7 +489,8 @@ ${referenceNote}${intentNote}
      - The strategy must be tailored to their core offer ("${onboardingInput?.coreOffer || "their product"}"), their audience (${onboardingInput?.audience?.join(", ") || "their buyers"}), their channels (${onboardingInput?.salesChannels?.join(", ") || "their platforms"}), and their 30-day goal ("${onboardingInput?.thirtyDayGoal || "growth"}").
      - Keep it highly practical (channels, hooks, formats, exact steps).
      - Don't end the strategy by offering to write video scripts: the founder gets those from the Content tab of their analysis.
-   - If the client explicitly asks for scripts for the ${shortVideos} by name (a bare "yes", "ok" or "sure" is not a request for scripts):
+   - Scripts live on the Content tab of their analysis, so every tab shows the same videos. When "WHAT THE CLIENT IS LOOKING AT" lists their scripts, those are their scripts: talk about them by title and hook, rewrite one only when they ask (keeping its title), and never write a separate set. When it says none are written yet, point them to the "Write my scripts" slider on the Content tab instead of writing the set.
+   - If the client explicitly asks for scripts for the Reels by name (a bare "yes", "ok" or "sure" is not a request for scripts), and the rule above doesn't send them to the Content tab:
      - Generate complete short-form video scripts that make people stop and act, formatted with:
        • **Idea**: Why this grabs the people most likely to buy.
        • **Opening shot (0-3s)**: Exactly what happens on screen to stop the scroll.
@@ -535,7 +533,7 @@ Return a valid JSON object matching this schema:
   ],
   "confidence": "high",
   "followUpQuestions": [
-    // OPTIONAL: 1-2 sharp, highly contextual next questions the founder might naturally ask next. Max 2.
+    // OPTIONAL: 1-2 sharp, highly contextual next questions the founder might naturally ask next. Max 2. Follow the rules for the tab they're on.
   ]
 }
 

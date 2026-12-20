@@ -23,7 +23,7 @@ interface LogoMenuProps {
 const noopSubscribe = () => () => {};
 
 const OPTION =
-  "group w-full flex items-center gap-3 px-4 py-3.5 rounded-[14px] bg-[#1C1C21] hover:bg-[#232329] active:scale-[0.99] text-left transition cursor-pointer";
+  "group w-full flex items-center gap-3 px-4 py-3.5 rounded-[14px] bg-field hover:bg-hover active:scale-[0.99] text-left transition cursor-pointer";
 
 /** The Loop Launch logo. Clicking it asks where to go: the home page, or a fresh analysis. */
 export function LogoMenu({ note, children, wordmarkClassName = "" }: LogoMenuProps) {
@@ -72,7 +72,7 @@ export function LogoMenu({ note, children, wordmarkClassName = "" }: LogoMenuPro
     <AnimatePresence>
       {open && (
         <motion.div
-          className="fixed inset-0 z-60 flex items-center justify-center p-4 bg-black/75"
+          className="fixed inset-0 z-60 flex items-center justify-center p-4 bg-scrim"
           initial={{ opacity: 0 }}
           animate={{ opacity: 1, transition: { duration: 0.2 } }}
           exit={{ opacity: 0, transition: { duration: 0.15 } }}
@@ -82,7 +82,7 @@ export function LogoMenu({ note, children, wordmarkClassName = "" }: LogoMenuPro
             role="dialog"
             aria-modal="true"
             aria-labelledby="logo-menu-title"
-            className="relative w-full max-w-[400px] rounded-[20px] bg-[#111114] p-5 sm:p-6"
+            className="relative w-full max-w-[400px] rounded-[20px] bg-surface p-5 sm:p-6"
             initial={{ y: reduce ? 0 : 12, scale: reduce ? 1 : 0.97 }}
             animate={{ y: 0, scale: 1 }}
             exit={{ y: reduce ? 0 : 8, scale: reduce ? 1 : 0.97 }}
@@ -93,7 +93,7 @@ export function LogoMenu({ note, children, wordmarkClassName = "" }: LogoMenuPro
               type="button"
               onClick={() => setOpen(false)}
               aria-label="Close"
-              className="absolute top-3 right-3 w-8 h-8 rounded-full flex items-center justify-center text-[#8B8B94] hover:text-white hover:bg-[#1C1C21] transition-colors cursor-pointer"
+              className="absolute top-3 right-3 w-8 h-8 rounded-full flex items-center justify-center text-muted hover:text-strong hover:bg-field transition-colors cursor-pointer"
             >
               <X className="w-4 h-4" />
             </button>
@@ -101,10 +101,10 @@ export function LogoMenu({ note, children, wordmarkClassName = "" }: LogoMenuPro
             <div className="flex items-center gap-3 mb-5 pr-8">
               <LoopyMascot size={44} />
               <div>
-                <h2 id="logo-menu-title" className="text-[18px] leading-tight font-semibold text-[#F4F4F5]">
+                <h2 id="logo-menu-title" className="text-[18px] leading-tight font-semibold text-ink">
                   Where to next?
                 </h2>
-                <p className="mt-0.5 text-[14px] text-[#B4B4BC]">Pick one and Loopy will take you there.</p>
+                <p className="mt-0.5 text-[14px] text-soft">Pick one and Loopy will take you there.</p>
               </div>
             </div>
 
@@ -120,20 +120,20 @@ export function LogoMenu({ note, children, wordmarkClassName = "" }: LogoMenuPro
                   animate={{ opacity: 1, y: 0 }}
                   transition={{ duration: 0.24, delay: 0.06 + i * 0.05, ease: [0.22, 1, 0.36, 1] }}
                 >
-                  <o.icon className="w-4 h-4 text-[#B4B4BC] shrink-0" aria-hidden="true" />
+                  <o.icon className="w-4 h-4 text-soft shrink-0" aria-hidden="true" />
                   <span className="flex-1 min-w-0">
-                    <span className="block text-[15px] font-medium text-[#F4F4F5]">{o.title}</span>
-                    <span className="block text-[13px] text-[#B4B4BC] mt-0.5">{o.detail}</span>
+                    <span className="block text-[15px] font-medium text-ink">{o.title}</span>
+                    <span className="block text-[13px] text-soft mt-0.5">{o.detail}</span>
                   </span>
                   <ArrowRight
-                    className="w-4 h-4 text-[#8B8B94] shrink-0 transition-transform duration-200 group-hover:translate-x-0.5 group-hover:text-[#F4F4F5]"
+                    className="w-4 h-4 text-muted shrink-0 transition-transform duration-200 group-hover:translate-x-0.5 group-hover:text-ink"
                     aria-hidden="true"
                   />
                 </motion.button>
               ))}
             </div>
 
-            {note && <div className="mt-4 text-[13px] text-[#B4B4BC] leading-relaxed">{note}</div>}
+            {note && <div className="mt-4 text-[13px] text-soft leading-relaxed">{note}</div>}
           </motion.div>
         </motion.div>
       )}
@@ -152,7 +152,7 @@ export function LogoMenu({ note, children, wordmarkClassName = "" }: LogoMenuPro
         {children ?? (
           <>
             <LoopyMascot size={28} mood="still" />
-            <Image src="/logo.png" alt="Loop Launch" width={96} height={32} className={`h-5 w-auto object-contain ${wordmarkClassName}`} priority />
+            <Image src="/logo.png" alt="Loop Launch" width={96} height={32} className={`ll-logo h-5 w-auto object-contain ${wordmarkClassName}`} priority />
           </>
         )}
       </button>

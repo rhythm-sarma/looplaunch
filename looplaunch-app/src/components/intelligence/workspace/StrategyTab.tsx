@@ -1,22 +1,25 @@
 "use client";
 
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { ChevronDown, Clapperboard, RotateCcw } from "lucide-react";
+import { Check, Clapperboard, Clock, OctagonAlert, RotateCcw, Star, X, type LucideIcon } from "lucide-react";
 import { dayName, dayShort, nextDayIndex, type StrategyRef } from "@/lib/intelligence/plan";
 import type { PlanDay, StrategyPlan, VideoScript } from "@/lib/intelligence/types";
-import SpringCheck from "@/components/reactbits/SpringCheck";
+import { LoopyMascot } from "@/components/loopy/LoopyMascot";
 import LatticeLoader from "@/components/reactbits/LatticeLoader";
+import { SlidePages } from "@/components/ui/SlidePages";
 import { PRIMARY_INLINE, SECONDARY_INLINE } from "@/components/ui/fields";
 import { MarkdownContent } from "../MarkdownContent";
 import { AnswerBasis } from "./AnswerBasis";
-import { EASE_OUT, rise } from "./tabs";
-
-const PURPLE = "#8B5CF6"; // taste-skill-ignore: the brand purple, kept on purpose (data marks only)
+import { display, sectionTitle as h2 } from "./display-font";
+import { dayIcon, MARK, partIcon, TINT } from "./plan-look";
+import { rise, SLIDE } from "./tabs";
 
 export interface StrategyFocus {
   day?: number;
   section?: number;
+  /** The stop and start card, or what to track */
+  part?: "stop-start" | "track";
   /** Changes on every jump, so the same day can be jumped to twice */
   key: number;
 }
@@ -34,20 +37,27 @@ interface StrategyTabProps {
   onAskAbout: (prompt: string) => void;
   /** A jump here from the mind map */
   focus: StrategyFocus | null;
+  /** What buyers search, beside the plan from the week down */
+  aside?: ReactNode;
   /** The tab's own questions, under the plan */
   children: ReactNode;
 }
 
-const card = "rounded-[20px] bg-[#111114]";
-const h2 = "text-[16px] font-semibold text-[#F4F4F5]";
+const card = "rounded-[12px] bg-surface";
+const quietAction = "h-9 px-3 rounded-[8px] text-[14px] font-medium text-soft hover:text-ink underline-offset-4 hover:underline cursor-pointer";
+/** The big idea, its explanation over the research column where the page has one */
+const IDEA = "mb-10 @2xl:mb-12 grid gap-y-2 gap-x-10 lg:grid-cols-[minmax(0,1fr)_296px] xl:grid-cols-[minmax(0,1fr)_344px]";
+/** Lights up the part a jump landed on */
+const lit = (on: boolean) => `outline-offset-4 transition-[outline-color] duration-500 outline-2 ${on ? "outline-ink" : "outline-transparent"}`;
 
-/** A flat grey bar at the size of the text it stands in for, while Loopy lays the plan out. */
-const Bar = ({ w, h = 14 }: { w: string; h?: number }) => <span className="block rounded-md bg-[#1C1C21]" style={{ width: w, height: h }} aria-hidden="true" />;
+/** A flat bar at the size of the text it stands in for, while Loopy lays the plan out. */
+const Bar = ({ w, h = 14 }: { w: string; h?: number }) => <span className="block rounded-md bg-hover" style={{ width: w, height: h }} aria-hidden="true" />;
 
 /**
- * The Strategy tab: the plan to work through. The big idea and the week first (the week strip is
- * this page's own element: seven days filling purple as they're done), then each day's steps,
- * what to track, what to stop and start, the strategy's parts, and the strategy as written.
+ * The Strategy tab. The big idea runs across the top; under it the plan reads down one column, one job
+ * per section: the week (seven days to pick from, one day's work shown at a time), the number to watch,
+ * what to stop and start, then the strategy's parts. The research sits beside that column.
+ * Panels step up in lightness only; colour is for what it means (plan-look).
  */
 export function StrategyTab({
   strategy,
@@ -59,35 +69,39 @@ export function StrategyTab({
   onOpenScript,
   onAskAbout,
   focus,
+  aside,
   children,
 }: StrategyTabProps) {
   const done = new Set(strategy.message.doneDays ?? []);
   const next = nextDayIndex(plan, strategy.message.doneDays);
-  const [openDay, setOpenDay] = useState<number | null>(null);
+  // The day picked from the week; until one is, the next day to do
+  const [picked, setPicked] = useState<number | null>(null);
   const [flash, setFlash] = useState<string | null>(null);
   const loading = planState === "loading";
+  const shown = picked !== null && picked < plan.days.length ? picked : next;
 
-  const reveal = (id: string) => {
-    setFlash(id);
-    window.setTimeout(() => document.getElementById(id)?.scrollIntoView({ behavior: "smooth", block: "center" }), 60);
-    window.setTimeout(() => setFlash((f) => (f === id ? null : f)), 1800);
-  };
-  const openDayRow = (i: number) => {
-    setOpenDay(i);
-    reveal(`day-${i}`);
-  };
-
-  // A jump from the mind map opens the day (or finds the section) it points at, and lights it up.
-  const focusId = focus ? (focus.day !== undefined ? `day-${focus.day}` : `strategy-part-${focus.section ?? 0}`) : null;
+  // A jump from the mind map picks the day (or finds the part) it points at, and lights it up.
+  const focusId = focus
+    ? focus.day !== undefined
+      ? `day-${focus.day}`
+      : focus.part
+        ? `strategy-${focus.part}`
+        : `strategy-part-${focus.section ?? 0}`
+    : null;
   const [seenFocus, setSeenFocus] = useState<number | null>(null);
   if (focus && focusId && focus.key !== seenFocus) {
     setSeenFocus(focus.key);
-    if (focus.day !== undefined) setOpenDay(focus.day);
+    if (focus.day !== undefined) setPicked(focus.day);
     setFlash(focusId);
   }
   useEffect(() => {
     if (!focusId) return;
-    const scroll = window.setTimeout(() => document.getElementById(focusId)?.scrollIntoView({ behavior: "smooth", block: "center" }), 80);
+    // A day scrolls to the top of the week, so its tile and its work are both in view.
+    const toDay = focusId.startsWith("day-");
+    const scroll = window.setTimeout(
+      () => document.getElementById(toDay ? "week-title" : focusId)?.scrollIntoView({ behavior: "smooth", block: toDay ? "start" : "center" }),
+      80,
+    );
     const clear = window.setTimeout(() => setFlash((f) => (f === focusId ? null : f)), 1800);
     return () => {
       window.clearTimeout(scroll);
@@ -95,30 +109,33 @@ export function StrategyTab({
     };
   }, [focus?.key, focusId]);
 
+  /** On to the next day, from the end of the last one: back up to the week if it has scrolled away. */
+  const startDay = (i: number) => {
+    setPicked(i);
+    document.getElementById("week-title")?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  };
+
   const scriptsFor = (dayIndex: number) => scripts?.filter((s) => s.day === dayIndex + 1) ?? [];
   const doneCount = plan.days.filter((_, i) => done.has(i)).length;
   const hasBasis = (strategy.message.evidence?.length ?? 0) + (strategy.message.sources?.length ?? 0) > 0;
   // Loopy's own plans always have their days (cleanPlan), so a plan without days was read from the text
   // and its cards would only repeat it: the strategy is then shown once, as Loopy wrote it, instead.
   const asWritten = plan.days.length === 0;
-  const track = !asWritten && (plan.northStar || plan.killSignal || loading) && (
-    <TrackCard plan={plan} loading={loading} />
-  );
-  const stopStart = !asWritten && (plan.stop.length > 0 || plan.start.length > 0) && <StopStartCard plan={plan} />;
-
+  const hasTrack = !asWritten && Boolean(plan.northStar || plan.killSignal || loading);
   return (
-    <div className="@container">
+    // The tabs above and the question bar below stay on screen: a control reached with the keyboard stops clear of both
+    <div className="@container [overflow-wrap:break-word] [&_:is(a,button)]:scroll-my-32">
       {planState && (
         <div
           role="status"
-          className="mb-4 flex flex-wrap items-center justify-between gap-x-4 gap-y-2 rounded-[16px] bg-[#111114] px-4 py-3 text-[14px] text-[#B4B4BC]"
+          className="mb-4 flex flex-wrap items-center justify-between gap-x-4 gap-y-2 rounded-[10px] bg-surface px-4 py-3 text-[14px] text-soft"
         >
           {loading ? (
             <LatticeLoader label="Loopy is laying out your plan, day by day" pattern="orbit" fontSize={14} />
           ) : (
             <>
               <span>Couldn&apos;t lay out your plan just now, so it&apos;s shown as Loopy wrote it.</span>
-              <button type="button" onClick={onRetryPlan} className="inline-flex items-center gap-1.5 text-[#F4F4F5] font-medium hover:underline underline-offset-4 cursor-pointer">
+              <button type="button" onClick={onRetryPlan} className="inline-flex items-center gap-1.5 text-ink font-medium hover:underline underline-offset-4 cursor-pointer">
                 <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
                 Try again
               </button>
@@ -127,215 +144,176 @@ export function StrategyTab({
         </div>
       )}
 
-      <div className="grid gap-4 @5xl:grid-cols-[minmax(0,1fr)_340px] @5xl:gap-6 items-start">
-        <div className="min-w-0 space-y-4">
-          {/* The big idea */}
-          {asWritten ? null : plan.bigIdea ? (
-            <motion.section {...rise(0)} aria-labelledby="big-idea" className="px-1 pt-1 pb-3">
-              <p id="big-idea" className="text-[14px] text-[#8B8B94]">
-                Big idea
-              </p>
-              <p className="mt-2 text-[26px] sm:text-[28px] leading-[1.15] font-semibold tracking-[-0.02em] text-[#F4F4F5] [text-wrap:balance] max-w-[30ch]">
-                {plan.bigIdea.line}
-              </p>
-              {plan.bigIdea.detail && <p className="mt-3 text-[16px] leading-relaxed text-[#B4B4BC] max-w-[62ch]">{plan.bigIdea.detail}</p>}
-            </motion.section>
-          ) : (
-            loading && (
-              <div className="px-1 pt-1 pb-3 space-y-3" aria-hidden="true">
-                <Bar w="72px" />
-                <Bar w="min(420px, 80%)" h={28} />
-                <Bar w="min(560px, 95%)" />
-              </div>
-            )
-          )}
+      {asWritten ? null : plan.bigIdea ? (
+        <motion.section {...rise(0)} aria-labelledby="big-idea" className={`${IDEA} rounded-[12px] p-5 @2xl:p-6`} style={{ background: TINT.purple }}>
+          <div className="min-w-0">
+            <h2 id="big-idea" className="flex items-center gap-2.5 text-[14px] font-semibold" style={{ color: MARK.purple }}>
+              <LoopyMascot size={32} />
+              Big idea
+            </h2>
+            {/* Sized so the idea takes two lines at most, on a phone and on a desktop */}
+            <p className={`${display} mt-3 leading-[1.25] font-semibold text-ink text-balance ${plan.bigIdea.line.length > 90 ? "text-[18px] @2xl:text-[20px]" : "text-[20px] @2xl:text-[28px]"}`}>
+              {plan.bigIdea.line}
+            </p>
+          </div>
+          {plan.bigIdea.detail && <p className="min-w-0 self-end text-[16px] leading-[1.6] text-body max-w-[76ch] text-pretty">{plan.bigIdea.detail}</p>}
+        </motion.section>
+      ) : (
+        loading && (
+          <div className={`${IDEA} ${card} p-5 @2xl:p-6`} aria-hidden="true">
+            <div className="space-y-4">
+              <Bar w="92px" />
+              <Bar w="min(560px, 85%)" h={28} />
+            </div>
+            <div className="self-end space-y-3">
+              <Bar w="95%" />
+              <Bar w="70%" />
+            </div>
+          </div>
+        )
+      )}
 
-          {/* The week */}
-          {plan.days.length > 0 && (
-            <motion.section {...rise(1)} aria-labelledby="week-title" className={`${card} p-5 sm:p-6`}>
-              <div className="flex items-baseline justify-between gap-3">
-                <h2 id="week-title" className={h2}>
-                  Your {plan.days.length} days
-                </h2>
-                <p className="text-[14px] text-[#B4B4BC] tabular-nums">
-                  <span className="text-[#F4F4F5] font-medium">{doneCount}</span> of {plan.days.length} done
-                </p>
-              </div>
-              <div className="mt-3 h-1 rounded-full bg-[#1C1C21] overflow-hidden" aria-hidden="true">
-                <motion.div
-                  className="h-full rounded-full origin-left"
-                  style={{ background: PURPLE }}
-                  initial={{ scaleX: 0 }}
-                  animate={{ scaleX: doneCount / plan.days.length }}
-                  transition={{ type: "spring", stiffness: 140, damping: 22 }}
-                />
-              </div>
-              <WeekStrip days={plan.days} done={done} next={next} onOpen={openDayRow} />
-              <NextUp
-                plan={plan}
-                next={next}
-                onStart={() => openDayRow(next)}
-                onAskNext={() => onAskAbout(`I've finished all ${plan.days.length} days. What worked best: `)}
-              />
-            </motion.section>
-          )}
-
-          {track && <div className="@5xl:hidden">{track}</div>}
-
-          {/* Day by day */}
-          {plan.days.length > 0 && (
-            <motion.section {...rise(2)} aria-labelledby="days-title" className={card}>
-              <div className="flex items-baseline justify-between gap-3 px-5 sm:px-6 pt-5 pb-2">
-                <h2 id="days-title" className={h2}>
-                  Day by day
-                </h2>
-                <p className="text-[13px] text-[#8B8B94]">Tick a day when it&apos;s done</p>
-              </div>
-              <ol>
-                {plan.days.map((d, i) => (
-                  <DayRow
-                    key={d.day}
-                    day={d}
-                    index={i}
-                    done={done.has(i)}
-                    open={openDay === i}
-                    flash={flash === `day-${i}`}
-                    loadingSteps={loading}
-                    scripts={scriptsFor(i)}
-                    onToggleOpen={() => setOpenDay(openDay === i ? null : i)}
-                    onToggleDone={(v) => onToggleDay(i, v)}
-                    onOpenScript={onOpenScript}
-                    onAskAbout={onAskAbout}
-                  />
-                ))}
-              </ol>
-            </motion.section>
-          )}
-
-          {stopStart}
-
-          {/* The strategy's parts */}
-          {!asWritten && plan.sections.length > 0 && (
-            <motion.section {...rise(3)} aria-labelledby="parts-title" className={card}>
-              <h2 id="parts-title" className={`${h2} px-5 sm:px-6 pt-5 pb-1`}>
-                The strategy
-              </h2>
-              <div>
-                {plan.sections.map((s, i) => (
-                  <div
-                    key={s.title}
-                    id={`strategy-part-${i}`}
-                    className={`grid gap-1 @2xl:grid-cols-[170px_minmax(0,1fr)] @2xl:gap-6 px-5 sm:px-6 py-4 border-t border-[#1C1C21] first:border-t-0 scroll-mt-32 transition-colors duration-700 ${
-                      flash === `strategy-part-${i}` ? "bg-[#17171B]" : ""
-                    }`}
-                  >
-                    <h3 className="text-[15px] font-semibold text-[#F4F4F5]">{s.title}</h3>
-                    <MarkdownContent content={s.body} className="text-[15px] leading-relaxed" />
-                  </div>
-                ))}
-              </div>
-            </motion.section>
-          )}
-
-          {asWritten ? (
-            <motion.section {...rise(0)} aria-labelledby="written-title" className={`${card} p-5 sm:p-6`}>
-              <h2 id="written-title" className={h2}>
-                Your {strategy.label}, as Loopy wrote it
-              </h2>
-              <div className="mt-4">
-                <MarkdownContent content={strategy.message.content} />
-              </div>
-              <AnswerBasis message={strategy.message} />
-            </motion.section>
-          ) : (
-            // The cards above are the strategy itself, so all that's left to add is what it's based on.
-            hasBasis && (
-              <motion.section {...rise(4)} className={`${card} px-5 sm:px-6 py-4`}>
-                <AnswerBasis message={strategy.message} bare />
+      <div className="flex items-start gap-6">
+        <div className="@container flex-1 min-w-0">
+          <div className="space-y-10 @2xl:space-y-12">
+            {/* The week: pick a day, see its work. One card, so it's clear the work belongs to the day picked. */}
+            {plan.days.length > 0 && (
+              <motion.section {...rise(1)} aria-labelledby="week-title">
+                <div className="flex items-baseline justify-between gap-3">
+                  <h2 id="week-title" className={`${h2} scroll-mt-32`}>
+                    Your {plan.days.length} days
+                  </h2>
+                  <p aria-live="polite" className="text-[14px] text-soft tabular-nums">
+                    {doneCount} of {plan.days.length} done
+                  </p>
+                </div>
+                {next === -1 && <AllDone count={plan.days.length} onAskNext={() => onAskAbout(`I've finished all ${plan.days.length} days. What worked best: `)} />}
+                <div className={`mt-4 ${card} ${lit(flash === `day-${shown}`)}`}>
+                  <WeekStrip days={plan.days} done={done} next={next} shown={shown} onPick={setPicked} />
+                  {shown !== -1 && (
+                    <DayPanel
+                      day={plan.days[shown]}
+                      index={shown}
+                      done={done.has(shown)}
+                      next={next}
+                      loadingSteps={loading}
+                      scripts={scriptsFor(shown)}
+                      onToggleDone={(v) => {
+                        setPicked(shown); // stay on this day, so its tick is seen (and can be undone)
+                        onToggleDay(shown, v);
+                      }}
+                      onStartDay={startDay}
+                      onOpenScript={onOpenScript}
+                      onAskAbout={onAskAbout}
+                    />
+                  )}
+                </div>
               </motion.section>
-            )
-          )}
+            )}
+
+            {hasTrack && <Track plan={plan} loading={loading} flash={flash === "strategy-track"} />}
+
+            {!asWritten && (plan.stop.length > 0 || plan.start.length > 0) && <StopStart plan={plan} flash={flash === "strategy-stop-start"} />}
+
+            {/* The strategy's parts, then what they're based on */}
+            {!asWritten && (plan.sections.length > 0 || hasBasis) && (
+              <motion.section {...rise(3)} aria-label="The strategy">
+                {plan.sections.length > 0 && (
+                  <>
+                    <h2 id="parts-title" className={h2}>
+                      The strategy
+                    </h2>
+                    <div className="mt-5 space-y-8">
+                      {plan.sections.map((s, i) => {
+                        const Icon = partIcon(s.title);
+                        return (
+                          <div
+                            key={s.title}
+                            id={`strategy-part-${i}`}
+                            className={`grid gap-2 @3xl:grid-cols-[260px_minmax(0,1fr)] @3xl:gap-8 rounded-[4px] scroll-mt-32 ${lit(flash === `strategy-part-${i}`)}`}
+                          >
+                            <h3 className="flex items-start gap-2.5 text-[16px] leading-[1.6] font-semibold text-ink">
+                              <Icon className="w-[18px] h-[18px] mt-1 shrink-0 text-muted" aria-hidden="true" />
+                              <span className="min-w-0">{s.title}</span>
+                            </h3>
+                            <MarkdownContent content={s.body} className="text-[16px] max-w-[72ch]" />
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </>
+                )}
+                {hasBasis && (
+                  <div className={plan.sections.length > 0 ? "mt-8 pt-5 border-t border-edge-strong" : undefined}>
+                    <AnswerBasis message={strategy.message} bare />
+                  </div>
+                )}
+              </motion.section>
+            )}
+
+            {asWritten && (
+              <motion.section {...rise(0)} aria-labelledby="written-title">
+                <h2 id="written-title" className={h2}>
+                  Your {strategy.label}, as Loopy wrote it
+                </h2>
+                <div className={`mt-4 ${card} p-5 sm:p-7`}>
+                  <MarkdownContent content={strategy.message.content} />
+                  <AnswerBasis message={strategy.message} />
+                </div>
+              </motion.section>
+            )}
+          </div>
+
+          {children}
         </div>
-
-        {/* Beside the plan on wide screens, staying in view: the number to grow and when to change course */}
-        {track && (
-          <motion.aside {...rise(2)} className="hidden @5xl:block sticky top-[124px]">
-            {track}
-          </motion.aside>
-        )}
+        {aside}
       </div>
-
-      {children}
     </div>
   );
 }
 
 // ─── The week ───
 
-function WeekStrip({ days, done, next, onOpen }: { days: PlanDay[]; done: Set<number>; next: number; onOpen: (i: number) => void }) {
+function WeekStrip({ days, done, next, shown, onPick }: { days: PlanDay[]; done: Set<number>; next: number; shown: number; onPick: (i: number) => void }) {
   return (
-    <ol className="mt-5 grid grid-cols-7 gap-1.5 @2xl:gap-2" aria-label="The week">
+    <ol className="p-1.5 @2xl:p-2 grid gap-1" style={{ gridTemplateColumns: `repeat(${Math.min(days.length, 7)}, minmax(0, 1fr))` }} aria-label="The week">
       {days.map((d, i) => {
         const isDone = done.has(i);
-        const isNext = i === next;
+        const isShown = i === shown;
+        const Icon = dayIcon(d);
         return (
-          <motion.li
-            key={d.day}
-            initial={{ opacity: 0, y: 10 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.36, ease: EASE_OUT, delay: 0.18 + i * 0.045 }}
-          >
+          <li key={d.day}>
             <button
               type="button"
-              onClick={() => onOpen(i)}
-              aria-label={`${dayName(d.day)}: ${d.title}${isDone ? ", done" : isNext ? ", next up" : ""}`}
-              className={`relative w-full h-full min-h-14 @2xl:min-h-[112px] rounded-[14px] px-1.5 py-2 @2xl:px-3 @2xl:py-3 text-center @2xl:text-left flex flex-col items-center @2xl:items-stretch cursor-pointer transition-colors duration-200 active:scale-[0.98] ${
-                isDone ? "bg-[#1A1530] hover:bg-[#211A3B]" : "bg-[#17171B] hover:bg-[#1F1F24]"
+              onClick={() => onPick(i)}
+              aria-pressed={isShown}
+              aria-label={`${dayName(d.day)}: ${d.title}${isDone ? ", done" : i === next ? ", next up" : ""}`}
+              className={`relative w-full h-full min-h-16 @4xl:min-h-[92px] rounded-[8px] px-1 py-2.5 @4xl:p-3 flex flex-col items-center @4xl:items-start justify-center @4xl:justify-start @4xl:gap-2 @4xl:text-left cursor-pointer touch-manipulation transition-colors duration-200 active:scale-[0.98] outline-none focus-visible:ring-2 focus-visible:ring-ink ${
+                isShown ? "" : "hover:bg-field"
               }`}
-              style={isNext ? { boxShadow: `inset 0 0 0 1.5px ${PURPLE}` } : undefined}
             >
-              <span className="flex items-center justify-center @2xl:justify-between gap-1 w-full">
-                <span className={`text-[12px] @2xl:text-[13px] font-medium ${isDone ? "text-[#C4B5FD]" : isNext ? "text-[#F4F4F5]" : "text-[#8B8B94]"}`}>
-                  {dayShort(d.day)}
-                </span>
-                {d.minutes !== undefined && <span className="hidden @2xl:inline text-[12px] text-[#8B8B94] tabular-nums">{d.minutes}m</span>}
-              </span>
-              {/* Phones: a tick or the day's number; wider: the day's title */}
-              <span className="mt-1 @2xl:hidden h-5 flex items-center justify-center">
+              {/* One highlight, which slides to the day picked, under the days it passes */}
+              {isShown && <motion.span layoutId="week-day" transition={SLIDE} className="absolute inset-0" style={{ background: TINT.purple, borderRadius: 8 }} aria-hidden="true" />}
+              <span
+                className="relative z-[1] w-full flex flex-col-reverse @4xl:flex-row items-center justify-between gap-1.5 transition-colors duration-300"
+                style={{ color: isShown ? MARK.purple : "var(--c-soft)" }}
+              >
+                <span className="text-[13px] @4xl:text-[14px] font-semibold">{dayShort(d.day)}</span>
                 <AnimatePresence initial={false} mode="popLayout">
                   {isDone ? (
                     <motion.span key="tick" initial={{ scale: 0 }} animate={{ scale: 1 }} transition={{ type: "spring", duration: 0.4, bounce: 0.45 }}>
                       <Tick />
                     </motion.span>
                   ) : (
-                    <motion.span key="n" initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="text-[13px] text-[#B4B4BC] tabular-nums">
-                      {i + 1}
+                    <motion.span key="icon" initial={{ opacity: 0 }} animate={{ opacity: 1 }}>
+                      <Icon className="w-[18px] h-[18px]" aria-hidden="true" />
                     </motion.span>
                   )}
                 </AnimatePresence>
               </span>
-              <span
-                className={`hidden @2xl:block mt-2 text-[13px] leading-[1.3] font-medium line-clamp-3 transition-colors duration-300 ${
-                  isDone ? "text-[#8B8B94] line-through decoration-[#8B8B94]/70" : "text-[#E4E4E7]"
-                }`}
-              >
-                {d.title}
-              </span>
-              <AnimatePresence>
-                {isDone && (
-                  <motion.span
-                    initial={{ scale: 0, opacity: 0 }}
-                    animate={{ scale: 1, opacity: 1 }}
-                    exit={{ scale: 0, opacity: 0 }}
-                    transition={{ type: "spring", duration: 0.4, bounce: 0.45 }}
-                    className="hidden @2xl:block absolute right-2.5 bottom-2.5"
-                  >
-                    <Tick />
-                  </motion.span>
-                )}
-              </AnimatePresence>
+              <span className={`relative z-[1] hidden @4xl:block max-w-full text-[14px] leading-[1.35] font-medium transition-colors duration-300 ${isDone && !isShown ? "text-soft" : "text-ink"}`}>{d.title}</span>
             </button>
-          </motion.li>
+          </li>
         );
       })}
     </ol>
@@ -343,254 +321,235 @@ function WeekStrip({ days, done, next, onOpen }: { days: PlanDay[]; done: Set<nu
 }
 
 const Tick = () => (
-  <svg viewBox="0 0 20 20" width={18} height={18} aria-hidden="true">
-    <circle cx="10" cy="10" r="9" fill={PURPLE} />
-    <path d="M6 10.4 8.7 13 14 7.6" fill="none" stroke="#FFFFFF" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+  <svg viewBox="0 0 18 18" width={18} height={18} aria-hidden="true">
+    <circle cx="9" cy="9" r="9" fill={MARK.green} />
+    <path d="M5.3 9.3 7.8 11.8 12.7 6.7" fill="none" stroke={TINT.green} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
   </svg>
 );
 
-function NextUp({ plan, next, onStart, onAskNext }: { plan: StrategyPlan; next: number; onStart: () => void; onAskNext: () => void }) {
-  if (next === -1) {
-    return (
-      <div className="mt-5 pt-5 border-t border-[#1C1C21] flex flex-col @2xl:flex-row @2xl:items-center justify-between gap-3">
-        <p className="text-[15px] text-[#F4F4F5]">
-          All {plan.days.length} days done.{" "}
-          <span className="text-[#B4B4BC]">Tell Loopy what worked, and it will help you plan your next week.</span>
-        </p>
-        <button type="button" onClick={onAskNext} className={`${PRIMARY_INLINE} h-9 shrink-0 self-start @2xl:self-auto`}>
-          Ask Loopy what&apos;s next
-        </button>
-      </div>
-    );
-  }
-  const d = plan.days[next];
+function AllDone({ count, onAskNext }: { count: number; onAskNext: () => void }) {
   return (
-    <div className="mt-5 pt-5 border-t border-[#1C1C21] flex flex-col @2xl:flex-row @2xl:items-center justify-between gap-3">
-      <div className="min-w-0">
-        <p className="text-[13px] text-[#8B8B94]">
-          Next up: {dayName(d.day)}
-          {d.minutes !== undefined ? `, about ${d.minutes} minutes` : ""}
+    <div className="mt-4 rounded-[12px] p-5 flex flex-col @2xl:flex-row @2xl:items-center justify-between gap-4" style={{ background: TINT.green }}>
+      <div className="flex items-center gap-3">
+        <LoopyMascot size={40} mood="cheer" />
+        <p className="text-[16px] leading-[1.5] text-body">
+          <span className="font-semibold text-ink">All {count} days done.</span> Tell Loopy what worked, and it will help you plan your next week.
         </p>
-        <p className="mt-0.5 text-[16px] font-medium text-[#F4F4F5] leading-snug">{d.task}</p>
       </div>
-      <button type="button" onClick={onStart} className={`${PRIMARY_INLINE} h-9 shrink-0 self-start @2xl:self-auto`}>
-        Start day {next + 1}
+      <button type="button" onClick={onAskNext} className={`${PRIMARY_INLINE} shrink-0 self-start @2xl:self-auto`}>
+        Ask Loopy what&apos;s next
       </button>
     </div>
   );
 }
 
-// ─── Day by day ───
-
-function DayRow({
+/** The picked day's work: its title and buttons, then what to do and why beside how to do it. Picking another day slides to it. */
+function DayPanel({
   day,
   index,
   done,
-  open,
-  flash,
+  next,
   loadingSteps,
   scripts,
-  onToggleOpen,
   onToggleDone,
+  onStartDay,
   onOpenScript,
   onAskAbout,
 }: {
   day: PlanDay;
   index: number;
   done: boolean;
-  open: boolean;
-  flash: boolean;
+  next: number;
   loadingSteps: boolean;
   /** The scripts posted on this day */
   scripts: VideoScript[];
-  onToggleOpen: () => void;
   onToggleDone: (done: boolean) => void;
+  onStartDay: (index: number) => void;
   onOpenScript: (id: string) => void;
   onAskAbout: (prompt: string) => void;
 }) {
+  const hasSteps = day.steps.length > 0 || loadingSteps;
+
+  // Marking a day done (or undoing it, or going on to the next) swaps the button that was pressed for
+  // another one: keep the keyboard on the buttons instead of sending it back to the top of the page.
+  const panel = useRef<HTMLDivElement>(null);
+  const acted = useRef(false);
+  useEffect(() => {
+    if (!acted.current) return;
+    acted.current = false;
+    // The day before may still be on its way out, so look in this day's page
+    panel.current?.querySelector<HTMLButtonElement>(`[data-page="${index}"] button`)?.focus({ preventScroll: true });
+  }, [done, index]);
+  const act = (run: () => void) => () => {
+    acted.current = true;
+    run();
+  };
+
   return (
-    <li id={`day-${index}`} className={`border-t border-[#1C1C21] scroll-mt-32 transition-colors duration-700 ${flash ? "bg-[#17171B]" : ""}`}>
-      <div className="flex items-center gap-2 pl-4 sm:pl-5 pr-3 sm:pr-4">
-        <SpringCheck
-          label=""
-          checked={done}
-          onChange={onToggleDone}
-          ariaLabel={`${dayName(day.day)} done`}
-          boxSize={22}
-          boxRadius={7}
-          fontSize={14}
-          color="#D4D4D8"
-          fillColor={PURPLE}
-          checkColor="#FFFFFF"
-          strike="none"
-          className="shrink-0 [&>span:last-child]:hidden"
-        />
-        <button
-          type="button"
-          onClick={onToggleOpen}
-          aria-expanded={open}
-          aria-controls={`day-${index}-detail`}
-          className="flex-1 min-w-0 flex items-center gap-3 py-3.5 text-left cursor-pointer group"
-        >
-          <span className="w-9 shrink-0 text-[13px] font-medium text-[#8B8B94]">{dayShort(day.day)}</span>
-          <span className="min-w-0 flex-1">
-            <span className="relative inline-block max-w-full">
-              <span className={`block text-[15px] font-medium transition-colors duration-300 ${done ? "text-[#8B8B94]" : "text-[#F4F4F5] group-hover:text-white"}`}>
-                {day.title}
+    <div ref={panel} className="border-t border-edge-strong">
+      <SlidePages index={index}>
+        <div className="p-5 @2xl:p-6 grid gap-y-5 gap-x-8 @4xl:grid-cols-[minmax(0,1fr)_auto]">
+          <div className="min-w-0">
+            <p className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[14px] font-medium text-soft">
+              <span style={index === next ? { color: MARK.purple } : undefined}>
+                {index === next ? "Next up: " : ""}
+                {dayName(day.day)}
               </span>
-              <motion.span
-                aria-hidden="true"
-                className="absolute left-0 right-0 top-1/2 h-px bg-[#8B8B94] origin-left"
-                initial={false}
-                animate={{ scaleX: done ? 1 : 0 }}
-                transition={{ duration: 0.32, ease: EASE_OUT }}
-              />
-            </span>
-            <span className="hidden @2xl:block truncate text-[13px] text-[#8B8B94]">{day.task}</span>
-          </span>
-          {day.minutes !== undefined && <span className="shrink-0 text-[13px] text-[#8B8B94] tabular-nums">{day.minutes} min</span>}
-          <ChevronDown className={`w-4 h-4 shrink-0 text-[#8B8B94] transition-transform duration-200 group-hover:text-[#F4F4F5] ${open ? "rotate-180" : ""}`} aria-hidden="true" />
-        </button>
-      </div>
-      <AnimatePresence initial={false}>
-        {open && (
-          <motion.div
-            id={`day-${index}-detail`}
-            initial={{ height: 0, opacity: 0 }}
-            animate={{ height: "auto", opacity: 1 }}
-            exit={{ height: 0, opacity: 0 }}
-            transition={{ duration: 0.28, ease: EASE_OUT }}
-            className="overflow-hidden"
-          >
-            <div className="pl-4 sm:pl-[68px] pr-5 sm:pr-6 pb-5">
-              <p className="text-[15px] leading-relaxed text-[#D4D4D8]">{day.task}</p>
-              {day.steps.length > 0 ? (
-                <ol className="mt-3 space-y-2">
-                  {day.steps.map((step, si) => (
-                    <motion.li
-                      key={step}
-                      initial={{ opacity: 0, x: -6 }}
-                      animate={{ opacity: 1, x: 0 }}
-                      transition={{ duration: 0.24, ease: EASE_OUT, delay: 0.06 + si * 0.05 }}
-                      className="flex gap-3 text-[14px] leading-relaxed text-[#D4D4D8]"
-                    >
-                      <span className="w-4 shrink-0 text-right text-[13px] font-medium text-[#8B8B94] tabular-nums">{si + 1}.</span>
-                      <span className="min-w-0">{step}</span>
-                    </motion.li>
-                  ))}
-                </ol>
-              ) : (
-                loadingSteps && (
-                  <div className="mt-3 space-y-2" aria-hidden="true">
-                    <Bar w="85%" />
-                    <Bar w="70%" />
-                    <Bar w="78%" />
-                  </div>
-                )
+              {day.minutes !== undefined && (
+                <span className="inline-flex items-center gap-1.5 tabular-nums">
+                  <Clock className="w-4 h-4" aria-hidden="true" />
+                  {day.minutes}&nbsp;min
+                </span>
               )}
+            </p>
+            <h3 className={`${display} mt-1 text-[20px] leading-[1.25] font-semibold text-ink text-balance`}>{day.title}</h3>
+          </div>
+
+          {/* Under the title, or beside it where there's room, so today's button is on the first screen; on phones, after the work */}
+          <div className="order-last @lg:order-none flex flex-wrap items-center @4xl:self-start @4xl:justify-end @4xl:-mr-3 gap-x-1 gap-y-2">
+            {done ? (
+              <>
+                {next !== -1 && (
+                  <button type="button" onClick={act(() => onStartDay(next))} className={`${PRIMARY_INLINE} mr-1`}>
+                    Start day {next + 1}
+                  </button>
+                )}
+                <p className={`h-9 pr-1.5 inline-flex items-center gap-2 text-[14px] font-medium text-ink ${next !== -1 ? "pl-2" : ""}`}>
+                  <Tick />
+                  {dayShort(day.day)} done
+                </p>
+                <button type="button" onClick={act(() => onToggleDone(false))} className={quietAction}>
+                  Undo
+                </button>
+              </>
+            ) : (
+              <button type="button" onClick={act(() => onToggleDone(true))} className={`${PRIMARY_INLINE} mr-1`}>
+                <Check className="w-4 h-4" strokeWidth={2.75} aria-hidden="true" />
+                Mark {dayShort(day.day)} done
+              </button>
+            )}
+            {scripts.length > 0 && (
+              <button type="button" onClick={() => onOpenScript(scripts[0].id)} className={SECONDARY_INLINE}>
+                <Clapperboard className="w-4 h-4 text-soft" aria-hidden="true" />
+                {scripts.length === 1 ? "View the script" : `View the ${scripts.length} scripts`}
+              </button>
+            )}
+            <button type="button" onClick={() => onAskAbout(`About ${dayName(day.day)} (${day.title}): `)} className={quietAction}>
+              Ask about this day
+            </button>
+          </div>
+
+          <div className={`min-w-0 @4xl:col-span-2 grid gap-6 @3xl:gap-10 ${hasSteps ? "@3xl:grid-cols-2" : ""}`}>
+            <div className="min-w-0">
+              <p className="text-[16px] leading-[1.6] text-near text-pretty">{day.task}</p>
               {day.why && (
-                <p className="mt-3 text-[14px] leading-relaxed text-[#B4B4BC]">
-                  <span className="text-[#D4D4D8] font-medium">Why it matters: </span>
+                <p className="mt-4 text-[16px] leading-[1.6] text-soft text-pretty">
+                  <span className="text-ink font-semibold">Why it matters: </span>
                   {day.why}
                 </p>
               )}
-              <div className="mt-4 flex flex-wrap items-center gap-2">
-                {!done && (
-                  <button type="button" onClick={() => onToggleDone(true)} className={`${PRIMARY_INLINE} h-9`}>
-                    Mark {dayShort(day.day)} done
-                  </button>
-                )}
-                {scripts.length > 0 && (
-                  <button type="button" onClick={() => onOpenScript(scripts[0].id)} className={`${SECONDARY_INLINE} h-9`}>
-                    <Clapperboard className="w-4 h-4 text-[#B4B4BC]" aria-hidden="true" />
-                    {scripts.length === 1 ? "View the script" : `View the ${scripts.length} scripts`}
-                  </button>
-                )}
-                <button
-                  type="button"
-                  onClick={() => onAskAbout(`About ${dayName(day.day)} (${day.title}): `)}
-                  className="h-9 px-3 text-[14px] font-medium text-[#B4B4BC] hover:text-[#F4F4F5] underline-offset-4 hover:underline cursor-pointer"
-                >
-                  Ask about this day
-                </button>
-              </div>
             </div>
-          </motion.div>
-        )}
-      </AnimatePresence>
-    </li>
+            {hasSteps &&
+              (day.steps.length > 0 ? (
+                <ol className="min-w-0 space-y-3.5">
+                  {day.steps.map((step, si) => (
+                    <li key={step} className="flex gap-3 text-[16px] leading-[1.6] text-near">
+                      <span className="w-4 shrink-0 font-semibold tabular-nums" style={{ color: MARK.purple }} aria-hidden="true">
+                        {si + 1}
+                      </span>
+                      <span className="min-w-0 text-pretty">{step}</span>
+                    </li>
+                  ))}
+                </ol>
+              ) : (
+                <div className="space-y-5 pt-2" aria-hidden="true">
+                  <Bar w="85%" />
+                  <Bar w="70%" />
+                  <Bar w="78%" />
+                </div>
+              ))}
+          </div>
+        </div>
+      </SlidePages>
+    </div>
   );
 }
 
 // ─── What to track, stop and start ───
 
-function TrackCard({ plan, loading }: { plan: StrategyPlan; loading: boolean }) {
+/** The number to grow and the sign to change course: one card in two halves. */
+function Track({ plan, loading, flash }: { plan: StrategyPlan; loading: boolean; flash: boolean }) {
+  const missing = loading ? (
+    <div className="mt-3 space-y-3">
+      <Bar w="80%" h={20} />
+      <Bar w="60%" />
+    </div>
+  ) : (
+    <p className="mt-2 text-[16px] text-soft">Not set in this strategy</p>
+  );
+  const half = (label: string, Icon: LucideIcon, color: string, main?: ReactNode, detail?: string) => (
+    <div className="p-5 @2xl:p-6 border-edge-strong not-first:border-t @3xl:not-first:border-t-0 @3xl:not-first:border-l">
+      <h3 className="flex items-center gap-2 text-[14px] font-semibold" style={{ color }}>
+        <Icon className="w-[18px] h-[18px]" aria-hidden="true" />
+        {label}
+      </h3>
+      {main ?? missing}
+      {main && detail && <p className="mt-2 text-[16px] leading-[1.6] text-soft text-pretty">{detail}</p>}
+    </div>
+  );
   return (
-    <section aria-labelledby="track-title" className={`${card} p-5`}>
+    <motion.section {...rise(2)} id="strategy-track" aria-labelledby="track-title" className="scroll-mt-32">
       <h2 id="track-title" className={h2}>
         What to track
       </h2>
-      <div className="mt-4">
-        <p className="text-[13px] text-[#8B8B94]">North Star</p>
-        {plan.northStar ? (
-          <>
-            <p className="mt-1 text-[17px] leading-snug font-semibold text-[#F4F4F5]">{plan.northStar.metric}</p>
-            {plan.northStar.how && <p className="mt-1.5 text-[14px] leading-relaxed text-[#B4B4BC]">{plan.northStar.how}</p>}
-          </>
-        ) : loading ? (
-          <div className="mt-2 space-y-2">
-            <Bar w="80%" h={18} />
-            <Bar w="60%" />
-          </div>
-        ) : (
-          <p className="mt-1 text-[15px] text-[#8B8B94]">Not set in this strategy</p>
+      <div className={`mt-4 ${card} grid @3xl:grid-cols-2 ${lit(flash)}`}>
+        {half(
+          "North Star",
+          Star,
+          MARK.blue,
+          plan.northStar && (
+            <p className={`${display} mt-2 text-[20px] leading-[1.3] font-semibold text-pretty`} style={{ color: MARK.blue }}>
+              {plan.northStar.metric}
+            </p>
+          ),
+          plan.northStar?.how,
+        )}
+        {half(
+          "Kill signal",
+          OctagonAlert,
+          MARK.red,
+          plan.killSignal && <p className="mt-2 text-[16px] leading-[1.6] font-semibold text-ink text-pretty">{plan.killSignal.signal}</p>,
+          plan.killSignal?.action,
         )}
       </div>
-      <div className="mt-4 pt-4 border-t border-[#1C1C21]">
-        <p className="text-[13px] text-[#8B8B94]">Kill signal</p>
-        {plan.killSignal ? (
-          <>
-            <p className="mt-1 text-[15px] leading-snug font-medium text-[#F4F4F5]">{plan.killSignal.signal}</p>
-            {plan.killSignal.action && <p className="mt-1.5 text-[14px] leading-relaxed text-[#B4B4BC]">{plan.killSignal.action}</p>}
-          </>
-        ) : loading ? (
-          <div className="mt-2 space-y-2">
-            <Bar w="75%" />
-            <Bar w="55%" />
-          </div>
-        ) : (
-          <p className="mt-1 text-[15px] text-[#8B8B94]">Not set in this strategy</p>
-        )}
-      </div>
-    </section>
+    </motion.section>
   );
 }
 
-function StopStartCard({ plan }: { plan: StrategyPlan }) {
-  const list = (items: string[], dot: string) => (
-    <ul className="mt-3 space-y-2.5">
-      {items.map((item) => (
-        <li key={item} className="flex gap-3 text-[14px] leading-relaxed text-[#D4D4D8]">
-          <span className="mt-[9px] w-1.5 h-1.5 shrink-0 rounded-full" style={{ background: dot }} aria-hidden="true" />
-          <span className="min-w-0">{item}</span>
-        </li>
-      ))}
-    </ul>
-  );
+function StopStart({ plan, flash }: { plan: StrategyPlan; flash: boolean }) {
+  const side = (title: string, items: string[], Icon: LucideIcon, tone: "red" | "green") =>
+    items.length > 0 && (
+      <div className="p-5 @2xl:p-6" style={{ background: TINT[tone] }}>
+        <h2 className={h2}>{title}</h2>
+        <ul className="mt-3 space-y-3">
+          {items.map((item) => (
+            <li key={item} className="flex gap-3 text-[16px] leading-[1.6] text-near">
+              <Icon className="w-[18px] h-[18px] mt-1 shrink-0" strokeWidth={2.5} style={{ color: MARK[tone] }} aria-hidden="true" />
+              <span className="min-w-0 text-pretty">{item}</span>
+            </li>
+          ))}
+        </ul>
+      </div>
+    );
   return (
-    <section aria-label="Stop and start" className={`${card} grid @2xl:grid-cols-2`}>
-      {plan.stop.length > 0 && (
-        <div className="p-5">
-          <h2 className={h2}>Stop</h2>
-          {list(plan.stop, "#52525B")}
-        </div>
-      )}
-      {plan.start.length > 0 && (
-        <div className={`p-5 ${plan.stop.length > 0 ? "border-t border-[#1C1C21] @2xl:border-t-0 @2xl:border-l" : ""}`}>
-          <h2 className={h2}>Start</h2>
-          {list(plan.start, PURPLE)}
-        </div>
-      )}
-    </section>
+    <motion.section
+      {...rise(2)}
+      id="strategy-stop-start"
+      aria-label="Stop and start"
+      className={`grid overflow-hidden rounded-[12px] scroll-mt-32 ${plan.stop.length > 0 && plan.start.length > 0 ? "@3xl:grid-cols-2" : ""} ${lit(flash)}`}
+    >
+      {side("Stop", plan.stop, X, "red")}
+      {side("Start", plan.start, Check, "green")}
+    </motion.section>
   );
 }

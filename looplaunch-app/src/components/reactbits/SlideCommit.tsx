@@ -54,7 +54,9 @@ const STYLE = `
 `;
 
 const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value));
+// Patched: our theme colours are CSS variables, whose value isn't known here
 const onColor = (hex: string) => {
+  if (hex.startsWith('var(')) return hex === 'var(--c-violet)' ? '#ffffff' : 'var(--c-page)';
   const raw = hex.replace('#', '');
   const full = raw.length === 3 ? [...raw].map(ch => ch + ch).join('') : raw.slice(0, 6);
   const n = parseInt(full, 16);
@@ -363,7 +365,7 @@ const SlideCommit: React.FC<SlideCommitProps> = ({
           style={{ opacity: say }}
           aria-hidden="true"
         >
-          <span className="[grid-area:1/1] [transition:opacity_200ms_ease,filter_200ms_ease] [color:color-mix(in_srgb,var(--sc-ink)_45%,transparent)] group-data-[phase=error]:opacity-0 group-data-[phase=error]:blur-[2px]">
+          <span className="[grid-area:1/1] [transition:opacity_200ms_ease,filter_200ms_ease] [color:color-mix(in_srgb,var(--sc-ink)_var(--c-slide,45%),transparent)] group-data-[phase=error]:opacity-0 group-data-[phase=error]:blur-[2px]">
             {label}
           </span>
           <span className="[grid-area:1/1] [transition:opacity_200ms_ease,filter_200ms_ease] [color:var(--sc-no)] opacity-0 blur-[2px] group-data-[phase=error]:opacity-100 group-data-[phase=error]:blur-none">
@@ -380,7 +382,9 @@ const SlideCommit: React.FC<SlideCommitProps> = ({
           aria-valuenow={0}
           aria-busy={phase === 'pending' || undefined}
           aria-disabled={disabled || undefined}
-          className="absolute top-[var(--sc-pad)] left-[var(--sc-pad)] h-[calc(100%-var(--sc-pad)*2)] w-[calc(100%-var(--sc-pad)*2)] outline-none [background:var(--sc-ink)] [color:var(--sc-on-ink)] [transition:background-color_200ms_ease,color_200ms_ease] group-data-[phase=done]:[background:var(--sc-ok)] group-data-[phase=done]:[color:var(--sc-on-ok)] group-data-[phase=error]:[background:var(--sc-no)] group-data-[phase=error]:[color:var(--sc-on-no)] focus-visible:[box-shadow:inset_0_0_0_2px_var(--sc-track)]"
+          // overflow-hidden: the arrow and spinner ride half a slider to the right; unseen, but on a
+          // phone they made the page wider than the screen
+          className="absolute overflow-hidden top-[var(--sc-pad)] left-[var(--sc-pad)] h-[calc(100%-var(--sc-pad)*2)] w-[calc(100%-var(--sc-pad)*2)] outline-none [background:var(--sc-ink)] [color:var(--sc-on-ink)] [transition:background-color_200ms_ease,color_200ms_ease] group-data-[phase=done]:[background:var(--sc-ok)] group-data-[phase=done]:[color:var(--sc-on-ok)] group-data-[phase=error]:[background:var(--sc-no)] group-data-[phase=error]:[color:var(--sc-on-no)] focus-visible:[box-shadow:inset_0_0_0_2px_var(--sc-track)]"
           style={{ clipPath: clip, transform: shape, transformOrigin: origin }}
           onPointerEnter={e => {
             if (e.pointerType === 'mouse' && finePointer()) setHot(true);

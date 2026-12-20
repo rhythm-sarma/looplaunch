@@ -292,13 +292,13 @@ export function QuestionFlow() {
 
   const stepHeading = (text: string) => (
     <h1
-      className="text-[26px] sm:text-[30px] leading-tight font-semibold tracking-[-0.02em] text-[#F4F4F5] mb-3 [text-wrap:balance]"
+      className="text-[26px] sm:text-[30px] leading-tight font-semibold tracking-[-0.02em] text-ink mb-3 [text-wrap:balance]"
     >
       {text}
     </h1>
   );
   const stepSubtext = (text: string) => (
-    <p className="text-[17px] leading-relaxed text-[#B4B4BC] mb-7 max-w-[46ch]">{text}</p>
+    <p className="text-[17px] leading-relaxed text-soft mb-7 max-w-[46ch]">{text}</p>
   );
   const errorLine = (id: string | undefined, text: string) => (
     <p id={id} role="alert" className="mt-3 text-[14px] text-error pl-4">
@@ -306,7 +306,7 @@ export function QuestionFlow() {
     </p>
   );
   const primaryButton =
-    "inline-flex items-center justify-center gap-2 h-11 px-6 rounded-full text-[15px] font-semibold bg-[#F4F4F5] text-[#09090B] hover:bg-white active:scale-[0.98] transition cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed disabled:active:scale-100";
+    "inline-flex items-center justify-center gap-2 h-11 px-6 rounded-full text-[15px] font-semibold bg-ink text-page hover:bg-strong active:scale-[0.98] transition cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed disabled:active:scale-100";
   const stepMotion = {
     initial: { opacity: 0, y: 14 },
     animate: { opacity: 1, y: 0 },
@@ -323,12 +323,12 @@ export function QuestionFlow() {
           {stepSubtext(currentStep.subtext)}
 
           <div className="w-full max-w-lg">
-            <label htmlFor="hero-website-input" className="block text-[15px] text-[#B4B4BC] mb-2">
+            <label htmlFor="hero-website-input" className="block text-[15px] text-soft mb-2">
               Your website
             </label>
             <div
-              className={`flex items-center w-full h-14 pl-4 pr-1.5 gap-2.5 rounded-full bg-[#141418] border transition-[border-color,transform] duration-200 ${
-                websiteError ? "border-error" : websiteFocused ? "border-[#8B5CF6] scale-[1.015]" : "border-[#2E2E35] hover:border-[#3F3F48]"
+              className={`flex items-center w-full h-14 pl-4 pr-1.5 gap-2.5 rounded-full bg-tile border transition-[border-color,transform] duration-200 ${
+                websiteError ? "border-error" : websiteFocused ? "border-violet scale-[1.015]" : "border-line-strong hover:border-line-hover"
               }`}
             >
               <div className="w-5 h-5 flex items-center justify-center shrink-0">
@@ -342,7 +342,7 @@ export function QuestionFlow() {
                     onError={() => setFaviconError(true)}
                   />
                 ) : (
-                  <svg className="w-4 h-4 text-[#8B8B94]" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+                  <svg className="w-4 h-4 text-muted" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
                     <circle cx="12" cy="12" r="10" />
                     <line x1="2" y1="12" x2="22" y2="12" />
                     <path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z" />
@@ -368,7 +368,7 @@ export function QuestionFlow() {
                 autoComplete="off"
                 aria-invalid={!!websiteError}
                 aria-describedby={websiteError ? "hero-website-error" : "hero-website-note"}
-                className="flex-1 min-w-0 bg-transparent text-[17px] text-[#F4F4F5] placeholder:text-[#8B8B94] focus:outline-none border-0 outline-none ring-0 p-0"
+                className="flex-1 min-w-0 bg-transparent text-[17px] text-ink placeholder:text-muted focus:outline-none border-0 outline-none ring-0 p-0"
               />
               <button onClick={handleWebsiteSubmit} className={`${primaryButton} shrink-0 h-11`}>
                 {/* On the narrowest phones the shorter label leaves room to see the address being typed */}
@@ -378,7 +378,7 @@ export function QuestionFlow() {
             {websiteError ? (
               errorLine("hero-website-error", websiteError)
             ) : (
-              <p id="hero-website-note" className="mt-3 text-[15px] text-[#B4B4BC] pl-4">
+              <p id="hero-website-note" className="mt-3 text-[15px] text-soft pl-4">
                 Nine quick questions and an optional pitch deck, then the research runs.
               </p>
             )}
@@ -394,7 +394,7 @@ export function QuestionFlow() {
 
           <div className="w-full max-w-lg">
             {currentStep.inputType === "text" ? (
-              <div className="flex items-center w-full h-14 pl-4 pr-1.5 gap-2 rounded-full bg-[#141418] border border-[#2E2E35] hover:border-[#3F3F48] focus-within:border-[#8B5CF6] transition-colors">
+              <div className="flex items-center w-full h-14 pl-4 pr-1.5 gap-2 rounded-full bg-tile border border-line-strong hover:border-line-hover focus-within:border-violet transition-colors">
                 <input
                   ref={inputRef}
                   type="text"
@@ -413,14 +413,14 @@ export function QuestionFlow() {
                   placeholder={currentStep.placeholder}
                   spellCheck={false}
                   autoComplete="off"
-                  className="flex-1 min-w-0 bg-transparent text-[17px] text-[#F4F4F5] placeholder:text-[#8B8B94] focus:outline-none border-0 outline-none ring-0 p-0"
+                  className="flex-1 min-w-0 bg-transparent text-[17px] text-ink placeholder:text-muted focus:outline-none border-0 outline-none ring-0 p-0"
                 />
                 <button onClick={handleTextSubmit} className={`${primaryButton} shrink-0`}>
                   Continue
                 </button>
               </div>
             ) : (
-              <div className="w-full rounded-2xl bg-[#141418] border border-[#2E2E35] hover:border-[#3F3F48] focus-within:border-[#8B5CF6] transition-colors p-4 text-left">
+              <div className="w-full rounded-2xl bg-tile border border-line-strong hover:border-line-hover focus-within:border-violet transition-colors p-4 text-left">
                 <textarea
                   ref={textareaRef}
                   rows={3}
@@ -437,9 +437,9 @@ export function QuestionFlow() {
                     }
                   }}
                   placeholder={currentStep.placeholder}
-                  className="w-full bg-transparent text-[16px] text-[#F4F4F5] placeholder:text-[#8B8B94] focus:outline-none border-0 outline-none ring-0 p-0 resize-none leading-relaxed"
+                  className="w-full bg-transparent text-[16px] text-ink placeholder:text-muted focus:outline-none border-0 outline-none ring-0 p-0 resize-none leading-relaxed"
                 />
-                <p className="pt-2 text-[13px] text-[#8B8B94]">Press ⌘ + Enter to continue</p>
+                <p className="pt-2 text-[13px] text-muted">Press ⌘ + Enter to continue</p>
               </div>
             )}
 
@@ -448,7 +448,7 @@ export function QuestionFlow() {
             {currentStep.inputType === "textarea" && (
               <div className="flex items-center gap-4 mt-5 justify-end">
                 {currentStep.optional && (
-                  <button onClick={handleSkip} className="link-quiet text-[15px] text-[#B4B4BC] hover:text-white cursor-pointer">
+                  <button onClick={handleSkip} className="link-quiet text-[15px] text-soft hover:text-strong cursor-pointer">
                     {currentStep.skipLabel || "Skip"}
                   </button>
                 )}
@@ -477,9 +477,9 @@ export function QuestionFlow() {
               radius={999}
               swell={0.1}
               barge={4}
-              chipColor="#1C1C21"
-              activeColor="#8B5CF6"
-              textColor="#E4E4E7"
+              chipColor="var(--c-field)"
+              activeColor="var(--c-violet)"
+              textColor="var(--c-near)"
               activeTextColor="#FFFFFF"
               className="flex-wrap !px-0"
             />
@@ -507,10 +507,10 @@ export function QuestionFlow() {
                   boxSize={20}
                   boxRadius={6}
                   fontSize={16}
-                  color="#F4F4F5"
-                  fillColor="#8B5CF6"
+                  color="var(--c-ink)"
+                  fillColor="var(--c-violet)"
                   checkColor="#FFFFFF"
-                  className={`w-full px-4 rounded-xl transition-colors ${isSelected ? "bg-[#8B5CF6]/15" : "bg-[#141418] hover:bg-[#1C1C21]"}`}
+                  className={`w-full px-4 rounded-xl transition-colors ${isSelected ? "bg-violet/15" : "bg-tile hover:bg-field"}`}
                 />
               );
             })}
@@ -538,7 +538,7 @@ export function QuestionFlow() {
             ) : (
               <button
                 onClick={goNext}
-                className="inline-flex items-center justify-center h-11 px-6 rounded-full text-[15px] font-medium bg-[#1C1C21] text-[#E4E4E7] hover:bg-[#232329] hover:text-white active:scale-[0.98] transition cursor-pointer"
+                className="inline-flex items-center justify-center h-11 px-6 rounded-full text-[15px] font-medium bg-field text-near hover:bg-hover hover:text-strong active:scale-[0.98] transition cursor-pointer"
               >
                 {currentStep.skipLabel || "Skip"}
               </button>
@@ -559,14 +559,14 @@ export function QuestionFlow() {
               if (!fieldKey) return null;
               const val = answerText(data, fieldKey);
               return (
-                <div key={step.key} className="px-4 py-3 rounded-xl bg-[#141418] border border-[#27272A] flex items-center justify-between gap-3">
+                <div key={step.key} className="px-4 py-3 rounded-xl bg-tile border border-line flex items-center justify-between gap-3">
                   <div className="flex-1 min-w-0">
-                    <p className="text-[13px] text-[#8B8B94] truncate">{step.key === "pitchDeck" ? "Pitch deck (optional)" : step.heading}</p>
-                    <p className="text-[15px] text-[#F4F4F5] truncate">
-                      {val || <span className="text-[#8B8B94]">{step.optional ? "Not added" : "Not answered"}</span>}
+                    <p className="text-[13px] text-muted truncate">{step.key === "pitchDeck" ? "Pitch deck (optional)" : step.heading}</p>
+                    <p className="text-[15px] text-ink truncate">
+                      {val || <span className="text-muted">{step.optional ? "Not added" : "Not answered"}</span>}
                     </p>
                   </div>
-                  <button onClick={() => goToStep(idx)} className="link-quiet text-[14px] text-[#B4B4BC] hover:text-white px-2 py-1 cursor-pointer">
+                  <button onClick={() => goToStep(idx)} className="link-quiet text-[14px] text-soft hover:text-strong px-2 py-1 cursor-pointer">
                     {step.optional && !val ? "Add" : "Edit"}
                   </button>
                 </div>
@@ -585,10 +585,10 @@ export function QuestionFlow() {
               height={56}
               radius={999}
               holdMs={600}
-              trackColor="#1C1C21"
-              handleColor="#F4F4F5"
-              successColor="#8B5CF6"
-              dangerColor="#F87171"
+              trackColor="var(--c-field)"
+              handleColor="var(--c-ink)"
+              successColor="var(--c-violet)"
+              dangerColor="var(--c-danger)"
             />
             {submitError && errorLine(undefined, submitError)}
           </div>
@@ -601,12 +601,12 @@ export function QuestionFlow() {
     <div className="flex items-center justify-between mb-8 w-full max-w-lg">
       <button
         onClick={goPrev}
-        className="link-quiet text-[15px] text-[#B4B4BC] hover:text-white flex items-center gap-1.5 cursor-pointer"
+        className="link-quiet text-[15px] text-soft hover:text-strong flex items-center gap-1.5 cursor-pointer"
       >
         <span aria-hidden="true">&larr;</span>
         <span>Back</span>
       </button>
-      <p className="text-[14px] text-[#B4B4BC] tabular-nums">
+      <p className="text-[14px] text-soft tabular-nums">
         {currentStep.key === "review"
           ? "Review your answers"
           : currentStep.optional
@@ -617,7 +617,7 @@ export function QuestionFlow() {
   );
 
   return (
-    <section id="hero-section" className="relative bg-[#09090B] text-text-primary min-h-[calc(100svh-3.5rem)]">
+    <section id="hero-section" className="relative bg-page text-text-primary min-h-[calc(100svh-3.5rem)]">
       <div className="mx-auto max-w-[1148px] px-4 sm:px-6 pt-10 sm:pt-14 pb-16 sm:pb-24 grid lg:grid-cols-12 gap-x-8 gap-y-12 items-start">
         {/* Left: each question in turn */}
         <div className="lg:col-span-5 min-w-0">

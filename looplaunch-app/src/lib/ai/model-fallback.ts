@@ -10,6 +10,11 @@
  * 7-day strategy), and Cloudflare ends requests at 100 s. So flash-lite gets a time limit
  * that grows with the answer's length, and running over counts as busy. After either,
  * flash-lite is skipped for a few minutes, so requests don't each wait for a refusal first.
+ *
+ * On 2026-12-19 both were struggling at once: flash-lite refused after 1.2 s, and
+ * gemini-3.5-flash took 163 s and 183 s to answer. So while a slow gemini-3.5-flash is
+ * thinking, flash-lite is tried again now and then (a refusal comes back in a second), the
+ * first answer wins, and gemini-3.5-flash has a time limit too.
  */
 
 import type { GenerationConfig, GenerativeModel, GoogleGenerativeAI } from "@google/generative-ai";
@@ -27,6 +32,16 @@ export const SKIP_MAIN_MS = 5 * 60 * 1000;
 export function mainTimeoutMs(maxOutputTokens = 4096): number {
   return 15_000 + 4 * maxOutputTokens;
 }
+
+/**
+ * While gemini-3.5-flash is still thinking, the waits before each new try of flash-lite; the
+ * last one repeats. On a normal day gemini-3.5-flash answers in 8 to 16 s, so most requests
+ * never get here, and the growing waits keep the extra tries few.
+ */
+export const MAIN_AGAIN_MS = [20_000, 20_000, 30_000];
+
+/** gemini-3.5-flash's time limit. Beyond its slowest answer so far (183 s). */
+export const FALLBACK_TIMEOUT_MS = 4 * 60 * 1000;
 
 /**
  * gemini-3.5-flash thinks before answering by default, and that thinking comes out of
@@ -48,6 +63,14 @@ export function isBusyError(err: unknown): boolean {
   return /\b(503|429)\b|high demand|overloaded|RESOURCE_EXHAUSTED/i.test(msg);
 }
 
+/** Neither model answered within the time limit. */
+export class NoAnswerError extends Error {
+  constructor(after: string) {
+    super(`${FALLBACK_MODEL} gave no answer in ${after}`);
+    this.name = "NoAnswerError";
+  }
+}
+
 // Shared by every model made here, so one busy answer moves all of them over.
 const state = globalThis as unknown as { __geminiMainBusyUntil?: number };
 
@@ -58,14 +81,64 @@ export function resetFallbackState(): void {
 
 const seconds = (since: number) => `${((Date.now() - since) / 1000).toFixed(1)}s`;
 
+type Answer = Awaited<ReturnType<TextModel["generateContent"]>>;
+type Request = Parameters<TextModel["generateContent"]>;
+
+interface Options {
+  now?: () => number;
+  /** flash-lite's time limit */
+  timeoutMs?: number;
+  /** gemini-3.5-flash's time limit */
+  fallbackTimeoutMs?: number;
+  /** The waits before trying flash-lite again while gemini-3.5-flash is thinking */
+  mainAgainMs?: number[];
+}
+
+/** One try of flash-lite: its answer, or why it was too busy. Other errors are thrown as they are. */
+async function tryMain(main: TextModel, [request, options]: Request, timeoutMs: number, cancel?: AbortSignal): Promise<{ answer: Answer } | { busy: string }> {
+  const started = Date.now();
+  const timer = new AbortController();
+  const abort = () => timer.abort();
+  const limit = setTimeout(abort, timeoutMs);
+  cancel?.addEventListener("abort", abort);
+  try {
+    return { answer: await main.generateContent(request, { ...options, signal: timer.signal }) };
+  } catch (err) {
+    if (timer.signal.aborted) return { busy: `no answer in ${seconds(started)}` };
+    if (isBusyError(err)) return { busy: `busy, said so after ${seconds(started)}` };
+    throw err;
+  } finally {
+    clearTimeout(limit);
+    cancel?.removeEventListener("abort", abort);
+  }
+}
+
+/** Resolves after the wait, or at once when cancelled. */
+const pause = (ms: number, cancel: AbortSignal) =>
+  new Promise<void>((resolve) => {
+    const done = () => {
+      clearTimeout(timer);
+      cancel.removeEventListener("abort", done);
+      resolve();
+    };
+    const timer = setTimeout(done, ms);
+    cancel.addEventListener("abort", done);
+  });
+
 /**
  * A model that answers with flash-lite, or with gemini-3.5-flash when flash-lite is busy or
- * too slow. Other errors (a bad request, a blocked prompt) are thrown as they are.
+ * too slow. While gemini-3.5-flash is thinking, flash-lite gets more tries, and the first
+ * answer wins. Other errors (a bad request, a blocked prompt) are thrown as they are.
  */
 export function modelWithFallback(
   client: Pick<GoogleGenerativeAI, "getGenerativeModel">,
   generationConfig: GenerationConfig,
-  { now = Date.now, timeoutMs = mainTimeoutMs(generationConfig.maxOutputTokens) }: { now?: () => number; timeoutMs?: number } = {}
+  {
+    now = Date.now,
+    timeoutMs = mainTimeoutMs(generationConfig.maxOutputTokens),
+    fallbackTimeoutMs = FALLBACK_TIMEOUT_MS,
+    mainAgainMs = MAIN_AGAIN_MS,
+  }: Options = {}
 ): TextModel {
   const main = client.getGenerativeModel({ model: MAIN_MODEL, generationConfig });
   const fallbackConfig = {
@@ -75,28 +148,51 @@ export function modelWithFallback(
   } as GenerationConfig;
   const fallback = client.getGenerativeModel({ model: FALLBACK_MODEL, generationConfig: fallbackConfig });
 
+  /** Keeps trying flash-lite until it answers or the wait is over. Only ever resolves with an answer. */
+  const mainAgain = async (call: Request, cancel: AbortSignal): Promise<Answer> => {
+    for (let i = 0; !cancel.aborted; i++) {
+      await pause(mainAgainMs[Math.min(i, mainAgainMs.length - 1)], cancel);
+      if (cancel.aborted) break;
+      const tried = await tryMain(main, call, timeoutMs, cancel).catch(() => null);
+      if (!tried) break; // refused for another reason: leave it to gemini-3.5-flash
+      if ("answer" in tried) return tried.answer;
+    }
+    return new Promise<never>(() => {});
+  };
+
   return {
     async generateContent(request, options) {
+      const call: Request = [request, options];
       if (now() >= (state.__geminiMainBusyUntil ?? 0)) {
-        const started = Date.now();
-        const timer = new AbortController();
-        const stop = setTimeout(() => timer.abort(), timeoutMs);
-        try {
-          return await main.generateContent(request, { ...options, signal: timer.signal });
-        } catch (err) {
-          const tooSlow = timer.signal.aborted;
-          if (!tooSlow && !isBusyError(err)) throw err;
-          state.__geminiMainBusyUntil = now() + SKIP_MAIN_MS;
-          const why = tooSlow ? `no answer in ${seconds(started)}` : `busy, said so after ${seconds(started)}`;
-          console.warn(`[Gemini] ${MAIN_MODEL}: ${why}; using ${FALLBACK_MODEL} for the next ${SKIP_MAIN_MS / 60_000} minutes`);
-        } finally {
-          clearTimeout(stop);
-        }
+        const tried = await tryMain(main, call, timeoutMs);
+        if ("answer" in tried) return tried.answer;
+        state.__geminiMainBusyUntil = now() + SKIP_MAIN_MS;
+        console.warn(`[Gemini] ${MAIN_MODEL}: ${tried.busy}; using ${FALLBACK_MODEL} for the next ${SKIP_MAIN_MS / 60_000} minutes`);
       }
+
       const started = Date.now();
-      const result = await fallback.generateContent(request, options);
-      console.log(`[Gemini] ${FALLBACK_MODEL} answered in ${seconds(started)}`);
-      return result;
+      const over = new AbortController();
+      let tooSlow = false;
+      const limit = setTimeout(() => {
+        tooSlow = true;
+        over.abort();
+      }, fallbackTimeoutMs);
+      try {
+        const first = await Promise.race([
+          fallback.generateContent(request, { ...options, signal: over.signal }).then((answer) => ({ from: FALLBACK_MODEL, answer })),
+          mainAgain(call, over.signal).then((answer) => ({ from: MAIN_MODEL, answer })),
+        ]);
+        // flash-lite is back: everyone may use it again.
+        if (first.from === MAIN_MODEL) state.__geminiMainBusyUntil = 0;
+        console.log(`[Gemini] ${first.from} answered in ${seconds(started)}`);
+        return first.answer;
+      } catch (err) {
+        if (tooSlow) throw new NoAnswerError(seconds(started));
+        throw err;
+      } finally {
+        clearTimeout(limit);
+        over.abort(); // drop whichever is still going
+      }
     },
   };
 }

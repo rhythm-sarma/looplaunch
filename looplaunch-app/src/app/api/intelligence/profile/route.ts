@@ -7,14 +7,20 @@
  * The Content tab's Instagram profile score: Loopy scores the profile out of 100 on 12 parts and
  * rewrites the ones that lose points (src/lib/intelligence/instagram.ts). One AI call, about
  * ₹0.5. The screenshots are read and dropped; only the score is saved, on the strategy answer.
+ *
+ * When Google's AI is slow, POST answers 202 { pending: true, run } after a minute and the scoring
+ * goes on. The page then waits for it with GET /api/intelligence/profile?run=<run>.
  */
 
+import { randomUUID } from "node:crypto";
 import { NextResponse } from "next/server";
 import { scoreInstagramProfile } from "@/lib/ai/gemini";
+import { NoAnswerError, isBusyError } from "@/lib/ai/model-fallback";
 import { canUseSession } from "@/lib/auth/session-access";
 import { getSignedInClaims } from "@/lib/auth/supabase-server";
 import { rejectIfNoAccess } from "@/lib/auth/team-guard";
 import { cleanProfileScore } from "@/lib/intelligence/instagram";
+import { AI_BUSY, settleWithin } from "@/lib/intelligence/still-writing";
 import { getSession, updateMessage } from "@/lib/intelligence/store";
 import { rejectIfTooMany } from "@/lib/security/rate-limit";
 
@@ -22,8 +28,37 @@ const MAX_IMAGES = 2;
 /** The page shrinks screenshots before sending them; this only stops something unreasonable. */
 const MAX_IMAGE_BYTES = 6 * 1024 * 1024;
 const IMAGE_TYPES = new Set(["image/png", "image/jpeg", "image/webp", "image/heic", "image/heif"]);
-/** Well under Cloudflare's 100 s. */
-const TIMEOUT_MS = 75_000;
+
+/** A finished score, or what went wrong, ready to send. */
+interface Outcome {
+  status: number;
+  body: Record<string, unknown>;
+}
+
+// Scores being worked on, kept a while after they finish so a waiting page can collect them.
+const KEEP_MS = 10 * 60 * 1000;
+const state = globalThis as unknown as { __profileRuns?: Map<string, { userId: string; outcome: Promise<Outcome> }> };
+const runs = (state.__profileRuns ??= new Map());
+
+/** The outcome if it's ready within a minute, or "still working" with the run to ask for. */
+async function answer(id: string, outcome: Promise<Outcome>): Promise<NextResponse> {
+  const settled = await settleWithin(outcome);
+  if (!settled.done) return NextResponse.json({ pending: true, run: id }, { status: 202 });
+  return NextResponse.json(settled.value.body, { status: settled.value.status });
+}
+
+export async function GET(request: Request) {
+  const denied = await rejectIfNoAccess();
+  if (denied) return denied;
+  const claims = await getSignedInClaims();
+  if (!claims) return NextResponse.json({ error: "Log in to score your profile.", loginRequired: true }, { status: 401 });
+  const id = new URL(request.url).searchParams.get("run") ?? "";
+  const run = runs.get(id);
+  if (!run || run.userId !== claims.userId) {
+    return NextResponse.json({ error: "That score was lost on the way. Please send your profile again." }, { status: 404 });
+  }
+  return answer(id, run.outcome);
+}
 
 export async function POST(request: Request) {
   const denied = await rejectIfNoAccess();
@@ -65,33 +100,34 @@ export async function POST(request: Request) {
   const limited = rejectIfTooMany(request, "plan", claims.userId);
   if (limited) return limited;
 
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  try {
-    const images = await Promise.all(files.map(async (f) => ({ mimeType: f.type, data: Buffer.from(await f.arrayBuffer()).toString("base64") })));
-    const raw = await Promise.race([
-      scoreInstagramProfile({
+  const images = await Promise.all(files.map(async (f) => ({ mimeType: f.type, data: Buffer.from(await f.arrayBuffer()).toString("base64") })));
+  const score = async (): Promise<Outcome> => {
+    try {
+      const raw = await scoreInstagramProfile({
         company: session.companyIntelligence ?? { name: session.onboardingInput?.companyName || "the business", industry: "", description: "" },
         market: session.marketIntelligence?.research?.market,
         text,
         images,
-      }),
-      new Promise<never>((_, reject) => {
-        timer = setTimeout(() => reject(new Error("timed out")), TIMEOUT_MS);
-      }),
-    ]);
-    const profileScore = cleanProfileScore(raw);
-    if (!profileScore) {
-      return NextResponse.json(
-        { error: "Loopy couldn't see enough of your profile to score it. Add a screenshot of the top of your profile, or paste your bio." },
-        { status: 422 }
-      );
+      });
+      const profileScore = cleanProfileScore(raw);
+      if (!profileScore) {
+        return {
+          status: 422,
+          body: { error: "Loopy couldn't see enough of your profile to score it. Add a screenshot of the top of your profile, or paste your bio." },
+        };
+      }
+      await updateMessage(session.id, strategy.id, { profileScore });
+      return { status: 200, body: { profileScore } };
+    } catch (error) {
+      console.warn(`[Profile] Couldn't score a profile for ${session.id}:`, error instanceof Error ? error.message : error);
+      const busy = isBusyError(error) || error instanceof NoAnswerError;
+      return { status: 503, body: { error: busy ? AI_BUSY : "Loopy couldn't score your profile just now. Please try again in a moment.", retryable: true } };
     }
-    await updateMessage(session.id, strategy.id, { profileScore });
-    return NextResponse.json({ profileScore });
-  } catch (error) {
-    console.warn(`[Profile] Couldn't score a profile for ${session.id}:`, error instanceof Error ? error.message : error);
-    return NextResponse.json({ error: "Loopy couldn't score your profile just now. Please try again in a moment.", retryable: true }, { status: 503 });
-  } finally {
-    clearTimeout(timer);
-  }
+  };
+
+  const id = randomUUID();
+  const outcome = score();
+  runs.set(id, { userId: claims.userId, outcome });
+  outcome.finally(() => setTimeout(() => runs.delete(id), KEEP_MS).unref());
+  return answer(id, outcome);
 }

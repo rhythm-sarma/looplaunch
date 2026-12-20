@@ -18,6 +18,7 @@ import type {
   MarketIntelligence,
   StrategicDiagnosis,
 } from "./types";
+import { sharedCache } from "@/lib/cache/shared-cache";
 import { getSupabase } from "@/lib/db/supabase";
 import { displayDomain, userQuestions, type SessionSummary } from "./summary";
 
@@ -36,6 +37,9 @@ const CLEANUP_INTERVAL_MS = 60 * 60 * 1000; // 1 hour
 const globalStore = globalThis as unknown as {
   __intelligenceStore?: Map<string, IntelligenceSession>;
   __cleanupTimer?: ReturnType<typeof setInterval>;
+  __sessionLoads?: Map<string, Promise<IntelligenceSession | undefined>>;
+  __sessionSaves?: Map<string, { next: Save | null }>;
+  __questionCounts?: Map<string, Map<string, QuestionCount>>;
 };
 
 function getMemoryStore(): Map<string, IntelligenceSession> {
@@ -46,6 +50,8 @@ function getMemoryStore(): Map<string, IntelligenceSession> {
       globalStore.__cleanupTimer = setInterval(() => {
         cleanupExpiredMemory();
       }, CLEANUP_INTERVAL_MS);
+      // Tidying up is no reason to keep a process (a test, a shutdown) alive
+      globalStore.__cleanupTimer.unref?.();
     }
   }
   return globalStore.__intelligenceStore;
@@ -139,6 +145,87 @@ function partialUpdatesToRow(
 }
 
 // ──────────────────────────────────────────────
+// Reading and saving rows
+// ──────────────────────────────────────────────
+
+/** Reads an analysis from Supabase into memory. Requests for the same one at the same moment share the read (and the object). */
+function loadSession(sessionId: string): Promise<IntelligenceSession | undefined> {
+  const loads = (globalStore.__sessionLoads ??= new Map());
+  const already = loads.get(sessionId);
+  if (already) return already;
+
+  const load = (async () => {
+    try {
+      const supabase = getSupabase();
+      if (!supabase) return undefined;
+      const { data, error } = await supabase.from(SESSIONS_TABLE).select("*").eq("id", sessionId).single();
+      if (!data || error) return undefined;
+      const session = rowToSession(data as SessionRow);
+      getMemoryStore().set(sessionId, session);
+      console.log(`[Supabase Store] Hydrated session ${sessionId} from Supabase.`);
+      return session;
+    } catch (error) {
+      console.warn(`[Supabase Store] Error querying session ${sessionId}:`, error);
+      return undefined;
+    }
+  })().finally(() => loads.delete(sessionId));
+  loads.set(sessionId, load);
+  return load;
+}
+
+type SaveResult = { message: string } | null;
+interface Save {
+  row: Record<string, unknown>;
+  result: Promise<SaveResult>;
+  finish: (result: SaveResult) => void;
+}
+
+function newSave(): Save {
+  let finish!: Save["finish"];
+  const result = new Promise<SaveResult>((resolve) => (finish = resolve));
+  return { row: {}, result, finish };
+}
+
+/**
+ * Saves some columns of an analysis. One save per analysis is on its way at a time, and what
+ * changes meanwhile goes together in the next one: ticking five days quickly is two saves, not
+ * five, and an older save can't land on top of a newer one. Resolves with the error, or null.
+ */
+function saveFields(sessionId: string, row: Record<string, unknown>): Promise<SaveResult> {
+  if (!getSupabase()) return Promise.resolve(null);
+  const saves = (globalStore.__sessionSaves ??= new Map());
+  const busy = saves.get(sessionId);
+  const save = busy ? (busy.next ??= newSave()) : newSave();
+  Object.assign(save.row, row);
+  if (!busy) void runSaves(sessionId, save);
+  return save.result;
+}
+
+async function runSaves(sessionId: string, first: Save): Promise<void> {
+  const saves = globalStore.__sessionSaves!;
+  const queue: { next: Save | null } = { next: null };
+  saves.set(sessionId, queue);
+  for (let save: Save | null = first; save; save = queue.next) {
+    queue.next = null;
+    save.finish(await sendFields(sessionId, save.row));
+  }
+  saves.delete(sessionId);
+}
+
+async function sendFields(sessionId: string, row: Record<string, unknown>): Promise<SaveResult> {
+  const owner = getMemoryStore().get(sessionId)?.userId;
+  forgetSummaries(owner);
+  try {
+    const { error } = await getSupabase()!.from(SESSIONS_TABLE).update(row).eq("id", sessionId);
+    return error;
+  } catch (error) {
+    return { message: error instanceof Error ? error.message : String(error) };
+  } finally {
+    forgetSummaries(owner);
+  }
+}
+
+// ──────────────────────────────────────────────
 // Public API
 // ──────────────────────────────────────────────
 
@@ -175,6 +262,7 @@ export async function createSession(
   memory.set(session.id, session);
 
   // Persist to Supabase
+  forgetSummaries(userId);
   try {
     const supabase = getSupabase();
     if (supabase) {
@@ -191,6 +279,7 @@ export async function createSession(
   } catch (error) {
     console.warn(`[Supabase Store] Failed to persist new session ${session.id} (in-memory preserved):`, error);
   }
+  forgetSummaries(userId);
 
   return session;
 }
@@ -304,26 +393,7 @@ export async function getSession(
   let session = memory.get(sessionId);
 
   // If not in memory, query Supabase
-  if (!session) {
-    try {
-      const supabase = getSupabase();
-      if (supabase) {
-        const { data, error } = await supabase
-          .from(SESSIONS_TABLE)
-          .select("*")
-          .eq("id", sessionId)
-          .single();
-
-        if (data && !error) {
-          session = rowToSession(data as SessionRow);
-          memory.set(sessionId, session);
-          console.log(`[Supabase Store] Hydrated session ${sessionId} from Supabase.`);
-        }
-      }
-    } catch (error) {
-      console.warn(`[Supabase Store] Error querying session ${sessionId}:`, error);
-    }
-  }
+  session ??= await loadSession(sessionId);
 
   // Handle demo / test session
   if (!session && (sessionId === "test" || sessionId.startsWith("test_") || sessionId === "demo")) {
@@ -348,49 +418,37 @@ export async function getSession(
 }
 
 /**
- * Append a message to the session's persistent conversation history.
+ * Add messages to the end of an analysis's conversation, saved together: a question and its
+ * answer are one save (each save sends the whole conversation).
  */
-export async function addMessageToSession(
-  sessionId: string,
-  message: ChatMessage
-): Promise<ChatMessage[]> {
+export async function addMessagesToSession(sessionId: string, added: ChatMessage[]): Promise<ChatMessage[]> {
   const session = await getSession(sessionId);
   if (!session) return [];
 
-  if (!session.messages) {
-    session.messages = [];
-  }
-
-  session.messages.push(message);
+  session.messages ??= [];
+  session.messages.push(...added);
   session.updatedAt = new Date().toISOString();
   getMemoryStore().set(sessionId, session);
 
-  // Persist to Supabase
-  try {
-    const supabase = getSupabase();
-    if (supabase) {
-      const { error } = await supabase
-        .from(SESSIONS_TABLE)
-        .update({
-          messages: session.messages,
-          updated_at: session.updatedAt,
-        })
-        .eq("id", sessionId);
-
-      if (error) {
-        console.warn(`[Supabase Store] Error persisting message to session ${sessionId}:`, error.message);
-      }
-    }
-  } catch (error) {
-    console.warn(`[Supabase Store] Error persisting message to session ${sessionId}:`, error);
-  }
-
+  const error = await saveFields(sessionId, { messages: session.messages, updated_at: session.updatedAt });
+  if (error) console.warn(`[Supabase Store] Error persisting messages to session ${sessionId}:`, error.message);
   return session.messages;
+}
+
+/** Reads several analyses into memory with one query, for a job about to go through them one by one. */
+export async function preloadSessions(sessionIds: string[]): Promise<void> {
+  const memory = getMemoryStore();
+  const missing = [...new Set(sessionIds)].filter((id) => !memory.has(id));
+  const supabase = getSupabase();
+  if (missing.length < 2 || !supabase) return;
+  const { data, error } = await supabase.from(SESSIONS_TABLE).select("*").in("id", missing);
+  if (error) return console.warn("[Supabase Store] Error preloading sessions:", error.message);
+  for (const row of data as SessionRow[]) if (!memory.has(row.id)) memory.set(row.id, rowToSession(row));
 }
 
 /**
  * Change fields on one saved message (a strategy's plan, its scripts, the days ticked off).
- * Works on the session's own messages array, like addMessageToSession, so an answer added
+ * Works on the session's own messages array, like addMessagesToSession, so an answer added
  * meanwhile isn't lost. Returns the updated message, or null if it isn't there.
  */
 export async function updateMessage(
@@ -407,15 +465,8 @@ export async function updateMessage(
   session.updatedAt = new Date().toISOString();
   getMemoryStore().set(sessionId, session);
 
-  try {
-    const supabase = getSupabase();
-    if (supabase) {
-      const { error } = await supabase.from(SESSIONS_TABLE).update({ messages, updated_at: session.updatedAt }).eq("id", sessionId);
-      if (error) console.warn(`[Supabase Store] Error updating a message in session ${sessionId}:`, error.message);
-    }
-  } catch (error) {
-    console.warn(`[Supabase Store] Error updating a message in session ${sessionId}:`, error);
-  }
+  const error = await saveFields(sessionId, { messages, updated_at: session.updatedAt });
+  if (error) console.warn(`[Supabase Store] Error updating a message in session ${sessionId}:`, error.message);
   return messages[index];
 }
 
@@ -440,24 +491,8 @@ export async function updateConversationSummary(
     session.updatedAt = new Date().toISOString();
     getMemoryStore().set(sessionId, session);
 
-    try {
-      const supabase = getSupabase();
-      if (supabase) {
-        const { error } = await supabase
-          .from(SESSIONS_TABLE)
-          .update({
-            conversation_summary: summary,
-            updated_at: session.updatedAt,
-          })
-          .eq("id", sessionId);
-
-        if (error) {
-          console.warn(`[Supabase Store] Error updating summary for ${sessionId}:`, error.message);
-        }
-      }
-    } catch (error) {
-      console.warn(`[Supabase Store] Error updating summary for ${sessionId}:`, error);
-    }
+    const error = await saveFields(sessionId, { conversation_summary: summary, updated_at: session.updatedAt });
+    if (error) console.warn(`[Supabase Store] Error updating summary for ${sessionId}:`, error.message);
   }
 }
 
@@ -485,31 +520,18 @@ export async function updateSession(
   memory.set(sessionId, updated);
 
   // Persist update to Supabase (upsert to handle edge cases)
-  try {
-    const supabase = getSupabase();
-    if (supabase) {
-      const dbUpdates = partialUpdatesToRow(updates);
-      dbUpdates.updated_at = updated.updatedAt;
-
-      const { error } = await supabase
+  const error = await saveFields(sessionId, { ...partialUpdatesToRow(updates), updated_at: updated.updatedAt });
+  if (error) {
+    // If update fails (row doesn't exist), try upsert with full row
+    console.warn(`[Supabase Store] Update failed for ${sessionId}, attempting upsert:`, error.message);
+    try {
+      const { error: upsertError } = await getSupabase()!
         .from(SESSIONS_TABLE)
-        .update(dbUpdates)
-        .eq("id", sessionId);
-
-      if (error) {
-        // If update fails (row doesn't exist), try upsert with full row
-        console.warn(`[Supabase Store] Update failed for ${sessionId}, attempting upsert:`, error.message);
-        const { error: upsertError } = await supabase
-          .from(SESSIONS_TABLE)
-          .upsert(sessionToRow(updated), { onConflict: "id" });
-
-        if (upsertError) {
-          console.warn(`[Supabase Store] Upsert also failed for ${sessionId}:`, upsertError.message);
-        }
-      }
+        .upsert(sessionToRow(memory.get(sessionId) ?? updated), { onConflict: "id" });
+      if (upsertError) console.warn(`[Supabase Store] Upsert also failed for ${sessionId}:`, upsertError.message);
+    } catch (e) {
+      console.warn(`[Supabase Store] Error updating session ${sessionId}:`, e);
     }
-  } catch (error) {
-    console.warn(`[Supabase Store] Error updating session ${sessionId}:`, error);
   }
 
   return updated;
@@ -542,6 +564,7 @@ export async function deleteOwnedSession(
     return "deleted";
   }
 
+  forgetSummaries(ownerId);
   const { data, error } = await supabase
     .from(SESSIONS_TABLE)
     .delete()
@@ -554,6 +577,7 @@ export async function deleteOwnedSession(
   }
   if (!data?.length) return "not-found";
   memory.delete(sessionId);
+  forgetSummaries(ownerId);
   return "deleted";
 }
 
@@ -570,6 +594,8 @@ export async function deleteSessionsForUser(userId: string): Promise<boolean> {
   if (!supabase) return true;
 
   const { error } = await supabase.from(SESSIONS_TABLE).delete().eq("user_id", userId);
+  forgetSummaries(userId);
+  globalStore.__questionCounts?.delete(userId);
   if (error) {
     console.warn(`[Supabase Store] Error deleting sessions for user ${userId}:`, error.message);
     return false;
@@ -605,45 +631,115 @@ export async function listSessions(): Promise<IntelligenceSession[]> {
   return Array.from(getMemoryStore().values());
 }
 
+/** What the lists show from an analysis's chat, and the version of the analysis it was counted from. */
+interface QuestionCount {
+  version: string;
+  questionCount: number;
+  lastQuestion?: string;
+}
+
+const countQuestions = (version: string, messages: ChatMessage[] | null | undefined): QuestionCount => {
+  const questions = userQuestions(messages ?? []);
+  return { version, questionCount: questions.length, lastQuestion: questions[questions.length - 1] };
+};
+
+// Every change made here clears the owner's list; the half minute covers changes made elsewhere.
+const summaryLists = sharedCache<SessionSummary[] | null>("session-summaries", { ttlMs: 30_000, keep: (list) => list !== null });
+
+function forgetSummaries(userId: string | undefined) {
+  if (userId) summaryLists.drop(userId);
+}
+
 /**
  * One user's analyses, newest first, trimmed to what the dashboard and History show.
  * Only the database knows owners, so this is Supabase-only.
  */
 export async function listSessionSummaries(userId: string, limit = 50): Promise<SessionSummary[]> {
-  try {
-    const supabase = getSupabase();
-    if (!supabase) return [];
+  if (!getSupabase()) return [];
+  const list = await summaryLists.read(userId, () => readSummaries(userId));
+  return list?.slice(0, limit) ?? [];
+}
 
+/** Most analyses a list shows */
+const LIST_LIMIT = 50;
+const LIST_COLUMNS =
+  "id, status, company_name:company_intelligence->>name, given_name:onboarding_input->>companyName, website:onboarding_input->>website, industry:onboarding_input->>industry, created_at, updated_at";
+
+interface SummaryRow {
+  id: string;
+  status: string;
+  company_name: string | null;
+  given_name: string | null;
+  website: string | null;
+  industry: string | null;
+  created_at: string;
+  updated_at: string;
+  messages?: ChatMessage[] | null;
+}
+
+/**
+ * The chats are by far the biggest part of an analysis and only their question count is shown, so
+ * they're read once per person; after that, only the chats that changed since are looked at again
+ * (the database moves updated_at on every change).
+ */
+async function readSummaries(userId: string): Promise<SessionSummary[] | null> {
+  const supabase = getSupabase();
+  if (!supabase) return null;
+  try {
+    const everyone = (globalStore.__questionCounts ??= new Map());
+    const known = everyone.get(userId);
     const { data, error } = await supabase
       .from(SESSIONS_TABLE)
-      .select("id, status, onboarding_input, company_name:company_intelligence->>name, messages, created_at, updated_at")
+      .select(known ? LIST_COLUMNS : `${LIST_COLUMNS}, messages`)
       .eq("user_id", userId)
       .order("updated_at", { ascending: false })
-      .limit(limit);
-
+      .limit(LIST_LIMIT);
     if (error) {
       console.warn("[Supabase Store] Error listing sessions for user:", error.message);
-      return [];
+      return null;
     }
+    const rows = (data ?? []) as unknown as SummaryRow[];
 
-    return (data || []).map((row) => {
-      const input = (row.onboarding_input || {}) as Partial<OnboardingInput>;
-      const questions = userQuestions((row.messages || []) as ChatMessage[]);
-      return {
-        id: row.id as string,
-        companyName: input.companyName || (row.company_name as string | null) || displayDomain(input.website) || "Untitled analysis",
-        website: input.website || "",
-        industry: input.industry || "",
-        status: row.status as PipelineStatus,
-        createdAt: row.created_at as string,
-        updatedAt: row.updated_at as string,
-        questionCount: questions.length,
-        lastQuestion: questions[questions.length - 1],
-      };
-    });
+    const counts = new Map<string, QuestionCount>();
+    const changed: SummaryRow[] = [];
+    for (const row of rows) {
+      const before = known?.get(row.id);
+      const open = getMemoryStore().get(row.id);
+      if (before?.version === row.updated_at) counts.set(row.id, before);
+      else if (!known) counts.set(row.id, countQuestions(row.updated_at, row.messages));
+      else if (open) counts.set(row.id, countQuestions(row.updated_at, open.messages));
+      else changed.push(row);
+    }
+    if (changed.length) {
+      const { data: chats, error: chatsError } = await supabase
+        .from(SESSIONS_TABLE)
+        .select("id, messages")
+        .in("id", changed.map((row) => row.id));
+      if (chatsError) {
+        console.warn("[Supabase Store] Error counting questions:", chatsError.message);
+        return null;
+      }
+      const messagesOf = new Map((chats as { id: string; messages: ChatMessage[] | null }[]).map((c) => [c.id, c.messages]));
+      for (const row of changed) counts.set(row.id, countQuestions(row.updated_at, messagesOf.get(row.id)));
+    }
+    everyone.delete(userId);
+    everyone.set(userId, counts);
+    if (everyone.size > 500) everyone.delete(everyone.keys().next().value!);
+
+    return rows.map((row) => ({
+      id: row.id,
+      companyName: row.given_name || row.company_name || displayDomain(row.website ?? undefined) || "Untitled analysis",
+      website: row.website || "",
+      industry: row.industry || "",
+      status: row.status as PipelineStatus,
+      createdAt: row.created_at,
+      updatedAt: row.updated_at,
+      questionCount: counts.get(row.id)?.questionCount ?? 0,
+      lastQuestion: counts.get(row.id)?.lastQuestion,
+    }));
   } catch (error) {
     console.warn("[Supabase Store] Error listing sessions for user:", error);
-    return [];
+    return null;
   }
 }
 
@@ -669,7 +765,8 @@ function cleanupExpiredMemory(): void {
   const memory = getMemoryStore();
   const now = Date.now();
   for (const [id, session] of memory.entries()) {
-    const age = now - new Date(session.createdAt).getTime();
+    // Counted from the last change, so an older analysis someone is working on stays in memory
+    const age = now - new Date(session.updatedAt).getTime();
     if (age > SESSION_TTL_MS) {
       memory.delete(id);
     }

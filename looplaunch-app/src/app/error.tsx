@@ -11,11 +11,11 @@ export default function Error({ error, retry }: { error: Error & { digest?: stri
   }, [error]);
 
   return (
-    <div className="min-h-svh bg-[#09090B] text-[#F4F4F5] flex items-center justify-center p-6">
+    <div className="min-h-svh bg-page text-ink flex items-center justify-center p-6">
       <div className="max-w-sm text-center flex flex-col items-center">
         <LoopyMascot size={72} mood="still" />
         <h1 className="mt-5 text-[22px] leading-tight font-semibold tracking-[-0.01em]">Something went wrong</h1>
-        <p className="mt-2 text-[15px] leading-[1.5] text-[#B4B4BC]">
+        <p className="mt-2 text-[15px] leading-[1.5] text-soft">
           Loopy tripped over something. Try again, and if it keeps happening, head home.
         </p>
         <div className="mt-6 flex gap-2">

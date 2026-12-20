@@ -10,8 +10,8 @@ interface SuccessTickProps {
   holdMs?: number;
 }
 
-const FILL = "#34D399";
-const INK = "#04210F";
+const FILL = "var(--c-ok)";
+const INK = "var(--c-on-ok)";
 
 /** A green disc springs in, the tick draws itself across it, and one ring ripples outwards. */
 export function SuccessTick({ onDone, holdMs = 1150 }: SuccessTickProps) {

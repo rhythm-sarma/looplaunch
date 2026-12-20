@@ -9,12 +9,12 @@ const EMPTY: ToastItem[] = [];
 
 const ICONS = {
   success: (
-    <span className="flex items-center justify-center w-[18px] h-[18px] rounded-full bg-[#8B5CF6] text-white">
+    <span className="flex items-center justify-center w-[18px] h-[18px] rounded-full bg-violet text-white">
       <Check className="w-3 h-3" strokeWidth={3} />
     </span>
   ),
-  error: <AlertCircle className="text-[#F87171]" strokeWidth={2.2} />,
-  info: <Info className="text-[#B4B4BC]" strokeWidth={2.2} />,
+  error: <AlertCircle className="text-danger" strokeWidth={2.2} />,
+  info: <Info className="text-soft" strokeWidth={2.2} />,
 } as const;
 
 /** The stack of toasts, bottom right (bottom centre on a phone). Mounted once in the root layout. */
@@ -35,9 +35,9 @@ export function Toaster() {
             description={item.description}
             icon={ICONS[item.tone]}
             onClose={() => dismissToast(item.id)}
-            background="#1C1C21"
-            color="#F4F4F5"
-            fuseColor={item.tone === "error" ? "#F87171" : "#8B5CF6"}
+            background="var(--c-field)"
+            color="var(--c-ink)"
+            fuseColor={item.tone === "error" ? "var(--c-danger)" : "var(--c-violet)"}
             width={360}
             radius={16}
             duration={item.tone === "error" ? 6000 : 3600}

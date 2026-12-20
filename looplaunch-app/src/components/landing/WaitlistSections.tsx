@@ -22,7 +22,7 @@ const DEMO_POSTER = "/demo/loop-launch-demo-poster.jpg";
 const delay = (ms: number) => ({ "--d": `${ms}ms` }) as CSSProperties;
 
 /** Becomes true the first time the element is on screen. Reduced motion is handled in the CSS. */
-function useSeen<T extends Element>(threshold = 0.4) {
+function useSeen<T extends Element>(threshold = 0.4, rootMargin = "0px") {
   const ref = useRef<T>(null);
   const [seen, setSeen] = useState(false);
   useEffect(() => {
@@ -34,11 +34,11 @@ function useSeen<T extends Element>(threshold = 0.4) {
         setSeen(true);
         io.disconnect();
       },
-      { threshold }
+      { threshold, rootMargin }
     );
     io.observe(el);
     return () => io.disconnect();
-  }, [seen, threshold]);
+  }, [seen, threshold, rootMargin]);
   return [ref, seen] as const;
 }
 
@@ -301,6 +301,9 @@ function HowSection() {
 
 function DemoSection() {
   const isFile = /\.(mp4|webm|mov)(\?|$)/i.test(DEMO_VIDEO_URL);
+  // Far down the page: its picture and the start of the film load when it's nearly on screen.
+  // The frame has its shape from the start, so nothing moves when they arrive.
+  const [frameRef, near] = useSeen<HTMLDivElement>(0, "800px 0px");
   return (
     <section className="nw-sec" id="demo" aria-labelledby="demo-h">
       <div className="nw-wrap">
@@ -310,7 +313,7 @@ function DemoSection() {
             Watch Loopy build a plan.
           </h2>
         </div>
-        <div className={`nw-demo-frame${DEMO_VIDEO_URL ? " nw-demo-has-video" : ""}`} data-reveal>
+        <div ref={frameRef} className={`nw-demo-frame${DEMO_VIDEO_URL ? " nw-demo-has-video" : ""}`} data-reveal>
           {!DEMO_VIDEO_URL ? (
             <div className="nw-demo-ph">
               <span className="nw-demo-play" aria-hidden="true">
@@ -322,9 +325,17 @@ function DemoSection() {
               <p className="nw-small nw-muted">Coming soon. The waitlist sees it first.</p>
             </div>
           ) : isFile ? (
-            <video src={DEMO_VIDEO_URL} poster={DEMO_POSTER} controls playsInline preload="metadata" aria-label="Loop Launch product demo" />
+            <video
+              src={DEMO_VIDEO_URL}
+              poster={near ? DEMO_POSTER : undefined}
+              controls
+              playsInline
+              preload={near ? "metadata" : "none"}
+              aria-label="Loop Launch product demo"
+            />
           ) : (
             <iframe
+              loading="lazy"
               src={DEMO_VIDEO_URL}
               title="Loop Launch product demo"
               allow="autoplay; encrypted-media; picture-in-picture; fullscreen"

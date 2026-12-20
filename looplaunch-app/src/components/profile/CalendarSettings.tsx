@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useOptimistic, useRef, useState, useTransition, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import { ChevronDown } from "lucide-react";
 import RubberSegment from "@/components/reactbits/RubberSegment";
@@ -10,10 +10,11 @@ import { FIELD, LABEL, PRIMARY_INLINE, SECONDARY_INLINE } from "@/components/ui/
 import { SEND_HOURS, hourLabel } from "@/lib/calendar/agenda";
 import type { AgendaChannel, CalendarConnection, CalendarSettingsData } from "@/lib/calendar/types";
 import { toast, type ToastTone } from "@/lib/toast";
+import { cleanWhatsapp } from "@/lib/waitlist/details";
 
 type Note = { tone: "ok" | "error" | "info"; text: string } | null;
 
-const NOTE_COLOR = { ok: "text-[#34D399]", error: "text-[#F87171]", info: "text-[#B4B4BC]" };
+const NOTE_COLOR = { ok: "text-ok", error: "text-danger", info: "text-soft" };
 
 /** What /oauth/callback reports back in ?calendar= */
 const NOTICES: Record<string, { tone: ToastTone; title: string; description: string }> = {
@@ -36,13 +37,26 @@ const NOTICES: Record<string, { tone: ToastTone; title: string; description: str
 
 const CONNECT_URL = "/api/calendar/connect";
 
+async function post(path: string, body?: unknown): Promise<{ ok: boolean; json: Record<string, unknown> }> {
+  try {
+    const res = await fetch(path, {
+      method: "POST",
+      headers: body ? { "Content-Type": "application/json" } : undefined,
+      body: body ? JSON.stringify(body) : undefined,
+    });
+    return { ok: res.ok, json: (await res.json().catch(() => ({}))) as Record<string, unknown> };
+  } catch {
+    return { ok: false, json: {} };
+  }
+}
+
 function Row({ label, value, action, children }: { label: string; value?: ReactNode; action?: ReactNode; children?: ReactNode }) {
   return (
     <div className="py-5 first:pt-0 last:pb-0">
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div className="min-w-0">
-          <p className="text-[14px] font-medium text-[#F4F4F5]">{label}</p>
-          {value && <div className="mt-1 text-[14px] leading-6 text-[#B4B4BC] break-words">{value}</div>}
+          <p className="text-[14px] font-medium text-ink">{label}</p>
+          {value && <div className="mt-1 text-[14px] leading-6 text-soft break-words">{value}</div>}
         </div>
         {action}
       </div>
@@ -63,6 +77,26 @@ export function CalendarSettings({ data, notice, accountEmail }: { data: Calenda
     window.history.replaceState(null, "", "/profile#settings-calendar");
   }, [notice]);
 
+  // Saving and disconnecting show at once. When it's done (or didn't work) the server's own answer takes over.
+  const router = useRouter();
+  const [connection, showConnection] = useOptimistic(data.connection);
+  const [changing, startChange] = useTransition();
+  /** Resolves to what went wrong, or null when it's saved. */
+  const change = (next: CalendarConnection | null, path: string, body?: unknown) =>
+    new Promise<string | null>((resolve) =>
+      startChange(async () => {
+        showConnection(next);
+        const { ok, json } = await post(path, body);
+        resolve(ok ? null : String(json.error || ""));
+        if (ok) startChange(() => router.refresh());
+      })
+    );
+  const disconnect = async () => {
+    const problem = await change(null, "/api/calendar/disconnect");
+    if (problem === null) toast("Google Calendar disconnected", { description: "Your daily agenda has stopped." });
+    else toast("Couldn't disconnect", { description: problem || "It's still connected. Please try again.", tone: "error" });
+  };
+
   const via = data.channels.whatsapp ? "by email or WhatsApp" : "by email";
 
   return (
@@ -73,17 +107,24 @@ export function CalendarSettings({ data, notice, accountEmail }: { data: Calenda
     >
       {!data.available ? (
         <div className="flex flex-wrap items-center gap-3">
-          <span className="inline-flex items-center gap-2 h-10 px-4 rounded-full border border-[#27272A] bg-[#141418] text-[14px] font-medium text-[#8B8B94] cursor-default select-none">
+          <span className="inline-flex items-center gap-2 h-10 px-4 rounded-full border border-line bg-tile text-[14px] font-medium text-muted cursor-default select-none">
             <GoogleIcon />
             Connect Google Calendar
           </span>
-          <span className="rounded-full bg-[#1C1C21] border border-[#27272A] px-2.5 py-0.5 text-[12px] font-medium text-[#B4B4BC]">Coming soon</span>
+          <span className="rounded-full bg-field border border-line px-2.5 py-0.5 text-[12px] font-medium text-soft">Coming soon</span>
         </div>
-      ) : data.connection ? (
-        <Connected connection={data.connection} channels={data.channels} accountEmail={accountEmail} />
+      ) : connection ? (
+        <Connected
+          connection={connection}
+          channels={data.channels}
+          accountEmail={accountEmail}
+          changing={changing}
+          onSave={(prefs) => change({ ...connection, ...prefs }, "/api/calendar/settings", prefs)}
+          onDisconnect={disconnect}
+        />
       ) : (
         <div>
-          <p className="text-[14px] leading-6 text-[#B4B4BC] max-w-[60ch]">
+          <p className="text-[14px] leading-6 text-soft max-w-[60ch]">
             Loop Launch reads today&apos;s events from your Google Calendar and sends you the list at the time you choose. It can
             only read your calendar, never change it, and you can disconnect at any time.
           </p>
@@ -101,16 +142,25 @@ function Connected({
   connection,
   channels,
   accountEmail,
+  changing,
+  onSave,
+  onDisconnect,
 }: {
   connection: CalendarConnection;
   channels: CalendarSettingsData["channels"];
   accountEmail: string;
+  /** A save or disconnect is on its way */
+  changing: boolean;
+  /** Resolves to what went wrong, or null when it's saved */
+  onSave: (prefs: Pick<CalendarConnection, "sendHour" | "channel" | "whatsapp">) => Promise<string | null>;
+  onDisconnect: () => void;
 }) {
   const router = useRouter();
   const [sendHour, setSendHour] = useState(connection.sendHour);
   const [channel, setChannel] = useState<AgendaChannel>(channels.whatsapp ? connection.channel : "email");
   const [whatsapp, setWhatsapp] = useState(connection.whatsapp ?? "");
-  const [busy, setBusy] = useState<"save" | "test" | "disconnect" | null>(null);
+  const [testing, setTesting] = useState(false);
+  const busy = changing || testing;
   const [note, setNote] = useState<Note>(null);
   const [preview, setPreview] = useState<string | null>(null);
 
@@ -118,40 +168,27 @@ function Connected({
   const changed =
     sendHour !== connection.sendHour ||
     channel !== connection.channel ||
-    (channel === "whatsapp" && whatsapp.trim() !== (connection.whatsapp ?? ""));
+    (channel === "whatsapp" && (cleanWhatsapp(whatsapp) || whatsapp.trim()) !== (connection.whatsapp ?? ""));
   const zone = connection.timeZone.replace(/_/g, " ");
-
-  const post = async (path: string, body?: unknown) => {
-    const res = await fetch(path, {
-      method: "POST",
-      headers: body ? { "Content-Type": "application/json" } : undefined,
-      body: body ? JSON.stringify(body) : undefined,
-    });
-    const json = (await res.json().catch(() => ({}))) as Record<string, unknown>;
-    return { ok: res.ok, json };
-  };
 
   const save = async (e: React.FormEvent) => {
     e.preventDefault();
-    setBusy("save");
     setNote(null);
-    const { ok, json } = await post("/api/calendar/settings", { sendHour, channel, whatsapp });
-    setBusy(null);
-    if (!ok) {
-      setNote({ tone: "error", text: String(json.error || "Couldn't save. Please try again.") });
+    const problem = await onSave({ sendHour, channel, whatsapp: cleanWhatsapp(whatsapp) || whatsapp.trim() || null });
+    if (problem !== null) {
+      setNote({ tone: "error", text: problem || "Couldn't save. Please try again." });
       return;
     }
     toast("Daily agenda saved", {
       description: `Every day at ${hourLabel(sendHour)}, by ${channel === "whatsapp" ? "WhatsApp" : "email"}.`,
     });
-    router.refresh();
   };
 
   const sendTest = async () => {
-    setBusy("test");
+    setTesting(true);
     setNote(null);
     const { ok, json } = await post("/api/calendar/send-now");
-    setBusy(null);
+    setTesting(false);
     setPreview(typeof json.preview === "string" ? json.preview : null);
 
     const delivery = json.delivery as { delivered: boolean; to?: string; reason?: string } | undefined;
@@ -171,24 +208,11 @@ function Connected({
     }
   };
 
-  const disconnect = async () => {
-    setBusy("disconnect");
-    setNote(null);
-    const { ok, json } = await post("/api/calendar/disconnect");
-    if (!ok) {
-      setBusy(null);
-      setNote({ tone: "error", text: String(json.error || "Couldn't disconnect. Please try again.") });
-      return;
-    }
-    toast("Google Calendar disconnected", { description: "Your daily agenda has stopped." });
-    router.refresh();
-  };
-
   return (
     <div>
       {connection.status === "reconnect" && (
-        <div className="mb-6 rounded-[12px] border border-[#78350F] bg-[#78350F]/20 p-4">
-          <p className="text-[14px] leading-6 text-[#FBBF24]">
+        <div className="mb-6 rounded-[12px] border border-purple-line/50 bg-purple-tint p-4">
+          <p className="text-[14px] leading-6 text-purple-mark">
             Google stopped letting Loop Launch read your calendar, so your agenda is paused. Connect it again to restart it.
           </p>
           <a href={CONNECT_URL} className={`${PRIMARY_INLINE} mt-3`}>
@@ -198,7 +222,7 @@ function Connected({
         </div>
       )}
 
-      <form onSubmit={save} className="divide-y divide-[#1F1F24]">
+      <form onSubmit={save} className="divide-y divide-hair">
         <Row
           label="Google Calendar"
           value={
@@ -207,8 +231,8 @@ function Connected({
             </>
           }
           action={
-            <button type="button" onClick={disconnect} disabled={busy !== null} className={SECONDARY_INLINE}>
-              {busy === "disconnect" ? "Disconnecting…" : "Disconnect"}
+            <button type="button" onClick={onDisconnect} disabled={busy} className={SECONDARY_INLINE}>
+              Disconnect
             </button>
           }
         />
@@ -232,7 +256,7 @@ function Connected({
                     </option>
                   ))}
                 </select>
-                <ChevronDown className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 w-4 h-4 text-[#8B8B94]" aria-hidden="true" />
+                <ChevronDown className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted" aria-hidden="true" />
               </div>
             </div>
 
@@ -249,13 +273,13 @@ function Connected({
                   aria-label="Send it by"
                   size="sm"
                   radius={999}
-                  trackColor="#09090B"
-                  thumbColor="#2A2A30"
-                  textColor="#B4B4BC"
-                  activeTextColor="#F4F4F5"
+                  trackColor="var(--c-well)"
+                  thumbColor="var(--c-thumb)"
+                  textColor="var(--c-soft)"
+                  activeTextColor="var(--c-ink)"
                 />
               ) : (
-                <p className="h-10 flex items-center text-[14px] text-[#B4B4BC] break-all">Email to {accountEmail}</p>
+                <p className="h-10 flex items-center text-[14px] text-soft break-all">Email to {accountEmail}</p>
               )}
             </div>
           </div>
@@ -278,21 +302,21 @@ function Connected({
             </div>
           )}
           {channel === "email" && channels.whatsapp && (
-            <p className="mt-3 text-[13px] leading-relaxed text-[#8B8B94]">Sent to {accountEmail}, the email you log in with.</p>
+            <p className="mt-3 text-[13px] leading-relaxed text-muted">Sent to {accountEmail}, the email you log in with.</p>
           )}
 
           <div className="mt-5 flex flex-wrap items-center gap-2">
-            <button type="submit" disabled={busy !== null || !changed} className={PRIMARY_INLINE}>
-              {busy === "save" ? "Saving…" : "Save"}
+            <button type="submit" disabled={busy || !changed} className={PRIMARY_INLINE}>
+              Save
             </button>
-            <button type="button" onClick={sendTest} disabled={busy !== null || connection.status === "reconnect"} className={SECONDARY_INLINE}>
-              {busy === "test" ? "Reading your calendar…" : "Send a test now"}
+            <button type="button" onClick={sendTest} disabled={busy || connection.status === "reconnect"} className={SECONDARY_INLINE}>
+              {testing ? "Reading your calendar…" : "Send a test now"}
             </button>
           </div>
 
           {note && <p className={`ll-swap mt-4 text-[13px] leading-relaxed ${NOTE_COLOR[note.tone]}`}>{note.text}</p>}
           {preview && (
-            <pre className="mt-3 max-h-80 overflow-auto whitespace-pre-wrap break-words rounded-[12px] border border-[#1F1F24] bg-[#09090B] p-4 font-mono text-[13px] leading-6 text-[#D4D4D8]">
+            <pre className="mt-3 max-h-80 overflow-auto whitespace-pre-wrap break-words rounded-[12px] border border-hair bg-page p-4 font-mono text-[13px] leading-6 text-body">
               {preview}
             </pre>
           )}

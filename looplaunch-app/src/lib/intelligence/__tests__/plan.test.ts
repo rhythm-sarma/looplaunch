@@ -2,21 +2,31 @@ import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 import {
   autoPromptLabel,
+  chatScripts,
   cleanPlan,
   cleanScripts,
   conversationTurns,
   historyFor,
+  isScriptSet,
   mindMapFromPlan,
   nextDayIndex,
   planDaysFrom,
   planFromMarkdown,
+  planOf,
   scriptDayLabels,
+  scriptText,
   sectionContextFor,
   sectionThread,
   sevenDayPrompt,
+  cleanStatus,
+  statusCounts,
+  statusOf,
+  statusSummary,
   strategyAnswers,
+  withStatus,
 } from "../plan";
-import type { ChatMessage } from "../types";
+import { CONTENT_REDIRECT, isScriptRequest } from "../strategy-chat";
+import type { ChatMessage, VideoScript } from "../types";
 
 // Shaped like a real 7-day strategy (src/lib/ai/prompts.ts asks for this layout).
 const STRATEGY = `## 7 DAYS
@@ -103,6 +113,26 @@ describe("Reading a plan from the strategy's text", () => {
     assert.deepEqual(p.stop, ["Posting at random."]);
   });
 
+  test("a long opening is split at a comma or between words, never inside one, and loses nothing", () => {
+    const days = "\n\n## 7 DAYS\n**MON:** a\n**TUE:** b\n**WED:** c";
+    const long = "Since your biggest headache is knowing what to post and your goal is more followers, we are going to remove the guesswork entirely by building a repeatable video system for your shop on Instagram.";
+    const p = planFromMarkdown(long + days);
+    assert.equal(p.bigIdea?.line, "Since your biggest headache is knowing what to post and your goal is more followers,");
+    assert.equal(`${p.bigIdea?.line} ${p.bigIdea?.detail}`, long);
+
+    const unbroken = "word ".repeat(60).trim();
+    const q = planFromMarkdown(unbroken + days);
+    assert.match(q.bigIdea?.line ?? "", /^(word )+word$/);
+    assert.equal(`${q.bigIdea?.line} ${q.bigIdea?.detail}`, unbroken);
+  });
+
+  test("a very long detail stops at the end of a sentence", () => {
+    const p = planFromMarkdown(`Show the work behind every piece. ${"Film how each jacket is cut and sewn in your own studio. ".repeat(12)}\n\n## 7 DAYS\n**MON:** a\n**TUE:** b\n**WED:** c`);
+    assert.equal(p.bigIdea?.line, "Show the work behind every piece.");
+    assert.match(p.bigIdea?.detail ?? "", /studio\.$/);
+    assert.ok((p.bigIdea?.detail?.length ?? 0) <= 400);
+  });
+
   test("reads STOP and START written as labelled list items", () => {
     const p = planFromMarkdown("## STOP / START\n- **STOP:** Discount captions.\n- **START:** Batch numbers.");
     assert.deepEqual(p.stop, ["Discount captions."]);
@@ -167,10 +197,10 @@ describe("Checking Loopy's scripts", () => {
     );
     assert.equal(scripts.length, 2);
     assert.deepEqual(
-      scripts.map((s) => [s.id, s.format, s.day]),
+      scripts.map((s) => [s.id, s.day]),
       [
-        ["s1", "Short", 3],
-        ["s2", "Reel", undefined],
+        ["s1", 3],
+        ["s2", undefined],
       ]
     );
     assert.equal(scripts[0].say, "Line one.\nLine two.", "keeps line breaks");
@@ -206,20 +236,36 @@ describe("Strategies and each tab's questions", () => {
     assert.equal(strategyAnswers(old)[0].label, "strategy");
   });
 
-  test("splits the questions by tab; untagged ones belong to Strategy; an unanswered one waits", () => {
+  test("splits the questions by tab; untagged and Mind map ones belong to Strategy; an unanswered one waits", () => {
     assert.deepEqual(
       sectionThread(messages, "strategy").map((t) => [t.question?.id, t.answer?.id]),
-      [[q1.id, a1.id]]
+      [
+        [q1.id, a1.id],
+        [q3.id, undefined],
+      ]
     );
     assert.deepEqual(
       sectionThread(messages, "content").map((t) => [t.question?.id, t.answer?.id]),
       [[q2.id, a2.id]]
     );
-    assert.deepEqual(
-      sectionThread(messages, "mindmap").map((t) => [t.question?.id, t.answer?.id]),
-      [[q3.id, undefined]]
-    );
     assert.ok(!conversationTurns(messages).turns.some((t) => t.answer?.id === strategy.id));
+  });
+
+  test("old Research questions are listed where they'd be asked now", () => {
+    const strategyQ = msg("user", "Where is the gap my competitors leave?", { section: "research" });
+    const contentQ = msg("user", "Buyers ask Google: \"Is it washable?\". Give me a ready-to-post answer.", { section: "research" });
+    const old = [...messages, strategyQ, msg("assistant", "Price.", { section: "research" }), contentQ, msg("assistant", "Post this.", { section: "research" })];
+    assert.equal(sectionThread(old, "strategy").at(-1)?.question?.id, strategyQ.id);
+    assert.equal(sectionThread(old, "content").at(-1)?.question?.id, contentQ.id);
+    assert.equal(sectionThread(old, "content").at(-1)?.answer?.content, "Post this.");
+  });
+
+  test("a question Loopy only sent to the Content section isn't part of the conversation", () => {
+    const asked = msg("user", "give me 5 reel ideas", { section: "strategy" });
+    const sent = msg("assistant", "You can ask me about reels in the Content section.", { section: "strategy", queryIntent: CONTENT_REDIRECT });
+    const withRedirect = [...messages, asked, sent];
+    assert.equal(sectionThread(withRedirect, "strategy").at(-1)?.answer?.id, sent.id, "still shown");
+    assert.deepEqual(historyFor(withRedirect, "strategy"), historyFor(messages, "strategy"));
   });
 
   test("a tab's history keeps the strategy and its own thread only", () => {
@@ -281,14 +327,36 @@ describe("The plan as a mind map and as context for Loopy", () => {
   });
   const plan = planFromMarkdown(STRATEGY);
 
-  test("branches for the days, stop, start, sections, scripts and tracking, each day linked", () => {
-    const map = mindMapFromPlan(plan, strategy.scripts, "Thread & Tonic");
+  test("the demo's shape: strategy and stop/start on the left, the days and content on the right", () => {
+    const map = mindMapFromPlan(plan, strategy.scripts, "Thread & Tonic", strategy.doneDays);
     assert.deepEqual(
-      map.branches.map((b) => b.label),
-      ["Your 7 days", "Stop", "Start", "The strategy", "Scripts", "What to track"]
+      map.branches.map((b) => [b.side, b.label]),
+      [
+        ["left", "Strategy"],
+        ["left", "Stop / Start"],
+        ["right", "7-day plan"],
+        ["right", "Content"],
+      ]
     );
-    assert.deepEqual(map.branches[0].leaves[2].link, { tab: "strategy", day: 2 });
-    assert.deepEqual(map.branches[4].leaves[0].link, { tab: "content", script: "s1" });
+    assert.deepEqual(
+      map.branches[1].leaves.map((l) => l.label),
+      ["Stop", "Start", "Track and adjust"]
+    );
+    const days = map.branches[2].leaves;
+    assert.equal(days[0].label, "Mon · Rewrite your Instagram bio");
+    assert.deepEqual(days[2].link, { tab: "strategy", day: 2 });
+    // A day ticked off on the Strategy tab is ticked on the map
+    assert.deepEqual(days.map((d) => d.done), [true, false, false, false, false, false, false]);
+    // …and the first one left is the one to do next
+    assert.deepEqual(days.map((d) => d.next), [false, true, false, false, false, false, false]);
+    assert.deepEqual(map.branches.map((b) => b.kind), ["strategy", "rules", "days", "content"]);
+    assert.match(map.branches[2].detail ?? "", /1 of 7 done/);
+    assert.deepEqual(map.branches[3].leaves[0].link, { tab: "content", script: "s1" });
+  });
+
+  test("before the scripts, the Content branch points to where they're written", () => {
+    const map = mindMapFromPlan(plan, [], "Thread & Tonic");
+    assert.deepEqual(map.branches.at(-1)?.leaves.map((l) => l.link), [{ tab: "content" }]);
   });
 
   test("the next day skips the ones ticked off", () => {
@@ -298,7 +366,122 @@ describe("The plan as a mind map and as context for Loopy", () => {
 
   test("tells Loopy which tab the question came from and what's on it", () => {
     assert.match(sectionContextFor("strategy", strategy, "7-day strategy"), /Strategy tab[\s\S]*Mon \(done\)/);
-    assert.match(sectionContextFor("content", strategy, "7-day strategy"), /"Batch 07" \(Reel, about 30 seconds, day 5\)/);
-    assert.match(sectionContextFor("research", undefined), /what their buyers ask Google/);
+    // The Content tab's scripts are the only ones, on every tab
+    assert.match(sectionContextFor("strategy", strategy, "7-day strategy"), /on the Content tab[\s\S]*"Batch 07" \(Reel, Friday, to film\)/);
+    assert.match(sectionContextFor("strategy", msg("assistant", STRATEGY), "7-day strategy"), /No scripts are written yet[\s\S]*"Write my scripts" slider on the Content tab/);
+    // Content questions asked there are sent to the Content section, and its follow-ups are strategy only
+    assert.match(sectionContextFor("strategy", strategy, "7-day strategy"), /You can ask me about that in the Content section\.[\s\S]*Never about content/);
+    // Before the scripts, the Content tab still answers about content, knowing the plan
+    assert.match(sectionContextFor("content", msg("assistant", STRATEGY), "7-day strategy"), /Content tab[\s\S]*Anything else about content[\s\S]*The days:/);
+    assert.match(sectionContextFor("content", strategy, "7-day strategy"), /"Batch 07" \(Reel, about 30 seconds, day 5, to film\)/);
+  });
+});
+
+describe("Only Reels on the Content tab", () => {
+  // Scripts saved before 2026-12-19 still hold the format Loopy gave them
+  const saved = cleanScripts({ scripts: [{ title: "Fit check", hook: "Real buyers.", say: "Ten photos.", day: 4 }] }, 7).map((s) => ({ ...s, format: "Short" }) as VideoScript);
+  const strategy = msg("assistant", STRATEGY, { scripts: saved });
+
+  test("a script saved as a Short shows as a Reel, words unchanged", () => {
+    assert.match(scriptText(saved[0]), /^Fit check \(Reel, about 30 seconds\)\nHook \(first 3 seconds\): Real buyers\./);
+    assert.match(mindMapFromPlan(planFromMarkdown(STRATEGY), saved, "Thread & Tonic").branches.at(-1)!.leaves[0].meta ?? "", /^Reel · /);
+    assert.match(sectionContextFor("strategy", strategy), /"Fit check" \(Reel, /);
+  });
+
+  test("Loopy is told so on the Content tab, with and without scripts, and not on Strategy", () => {
+    const rule = /never suggest YouTube Shorts or TikToks/;
+    assert.match(sectionContextFor("content", strategy), rule);
+    assert.match(sectionContextFor("content", msg("assistant", STRATEGY)), rule);
+    assert.doesNotMatch(sectionContextFor("strategy", strategy), rule);
+  });
+});
+
+describe("The Content checklist", () => {
+  const base = cleanScripts(
+    {
+      scripts: [
+        { title: "Batch 07", hook: "Once.", say: "Every batch has a number.", day: 2 },
+        { title: "Fit check", hook: "Real buyers.", say: "Ten photos.", day: 4 },
+        { title: "How it's made", hook: "One batch.", say: "Start to end.", day: 5 },
+      ],
+    },
+    7
+  );
+
+  test("a new script is to film; a status is saved on the script, and 'to film' clears it", () => {
+    assert.equal(statusOf(base[0]), "todo");
+    const posted = withStatus(base[0], "posted");
+    assert.equal(posted.status, "posted");
+    assert.equal(posted.title, "Batch 07");
+    assert.equal("status" in withStatus(posted, "todo"), false);
+  });
+
+  test("only the four statuses are accepted", () => {
+    assert.equal(cleanStatus("editing"), "editing");
+    assert.equal(cleanStatus("done"), null);
+    assert.equal(cleanStatus(undefined), null);
+  });
+
+  test("counts and a summary, furthest along first", () => {
+    const scripts = [withStatus(base[0], "posted"), withStatus(base[1], "ready"), base[2]];
+    assert.deepEqual(statusCounts(scripts), { todo: 1, editing: 0, ready: 1, posted: 1 });
+    assert.equal(statusSummary(scripts), "1 posted, 1 ready to post, 1 to film");
+  });
+
+  test("the mind map and Loopy see the same progress", () => {
+    const plan = planFromMarkdown(STRATEGY);
+    const scripts = [withStatus(base[0], "posted"), withStatus(base[1], "editing"), base[2]];
+    const content = mindMapFromPlan(plan, scripts, "Thread & Tonic").branches.at(-1)!;
+    assert.deepEqual(content.leaves.map((l) => l.done), [true, false, false]);
+    assert.match(content.leaves[1].meta ?? "", /Thursday · Editing$/);
+    assert.match(content.detail ?? "", /1 posted, 1 editing, 1 to film\.$/);
+    const strategy = msg("assistant", STRATEGY, { scripts });
+    assert.match(sectionContextFor("content", strategy, "7-day strategy"), /"Batch 07" \(Reel, about 30 seconds, day 2, posted\)/);
+    assert.match(sectionContextFor("strategy", strategy, "7-day strategy"), /"Fit check" \(Reel, Thursday, editing\)/);
+  });
+});
+
+describe("One set of scripts", () => {
+  test("a request to write scripts, not a question about them", () => {
+    for (const q of ["Write the scripts for these reels", "can you give me a script for Tuesday?", "scripts chahiye", "Make the scripts shorter", "What scripts can you write for us?"]) {
+      assert.ok(isScriptRequest(q), q);
+    }
+    for (const q of ["How should we structure our Monday batch-recording session for these scripts?", "Which script should I film first?", "What do I do with the script on Tuesday?", "Make the hooks punchier"]) {
+      assert.ok(!isScriptRequest(q), q);
+    }
+  });
+
+  const CHAT_SCRIPTS = `Here are the ready-to-record scripts.
+
+### Script 1: The Zero-Friction Setup
+
+• **Idea**: Show how fast a new device starts up.
+• **Opening shot (0-3s)**: Close-up of opening a phone box.
+• **What to say**: Unboxing a new phone used to mean spending your Sunday on it.
+• **On-screen text**: 1 tap setup.
+• **What to film**: Macro shots of unboxing.
+• **Call to action**: Tap the link in our bio.`;
+
+  test("knows a set of scripts written in chat, and hands it to the Content tab's writer", () => {
+    assert.ok(isScriptSet(CHAT_SCRIPTS));
+    assert.ok(!isScriptSet(STRATEGY));
+    const messages = [msg("user", sevenDayPrompt("Apple")), msg("assistant", STRATEGY), msg("user", "ok"), msg("assistant", CHAT_SCRIPTS)];
+    assert.match(chatScripts(messages), /Script 1: The Zero-Friction Setup/);
+    assert.equal(chatScripts(messages.slice(0, 2)), "");
+  });
+});
+
+describe("Stars in saved plans", () => {
+  test("a plan saved with a stray markdown star reads cleanly", () => {
+    const plan = cleanPlan({ bigIdea: { line: "Show proof." } }, planDaysFrom(STRATEGY));
+    assert.ok(plan);
+    plan.days[0].task = 'Change it to an outcome (e.g., "We build agents."*).';
+    const shown = planOf(msg("assistant", STRATEGY, { plan }));
+    assert.equal(shown.days[0].task, 'Change it to an outcome (e.g., "We build agents.").');
+  });
+
+  test("a day line that closes an italic against punctuation loses the star", () => {
+    const days = planDaysFrom('## 7 DAYS\n\n**MON** — Change your headline (e.g., *"We build agents."*).\n**TUE:** Post.\n**WED:** Post.');
+    assert.equal(days[0].task, 'Change your headline (e.g., "We build agents.").');
   });
 });

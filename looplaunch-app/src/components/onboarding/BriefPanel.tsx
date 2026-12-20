@@ -28,21 +28,21 @@ export function BriefPanel({ data, currentKey }: { data: OnboardingData; current
   const answered = required.filter((s) => answerText(data, s.field!)).length;
 
   return (
-    <div data-ui className="rounded-2xl bg-[#111114] border border-[#27272A] p-5 max-w-[560px] lg:ml-auto">
+    <div data-ui className="rounded-2xl bg-surface border border-line p-5 max-w-[560px] lg:ml-auto">
       <div className="flex items-center gap-3">
         <LoopyMascot size={40} />
         <div className="min-w-0">
-          <p className="text-[15px] font-semibold text-[#F4F4F5]">Your brief</p>
-          <p className="text-[13px] text-[#B4B4BC] truncate">
+          <p className="text-[15px] font-semibold text-ink">Your brief</p>
+          <p className="text-[13px] text-soft truncate">
             {data.website ? `For ${displayDomain(data.website)}` : "The research is built from these answers"}
           </p>
         </div>
-        <span className="ml-auto text-[13px] text-[#B4B4BC] tabular-nums shrink-0">
+        <span className="ml-auto text-[13px] text-soft tabular-nums shrink-0">
           {answered} of {required.length}
         </span>
       </div>
 
-      <ol className="mt-4 divide-y divide-[#1F1F24]">
+      <ol className="mt-4 divide-y divide-hair">
         {steps.map((s) => {
           const value = answerText(data, s.field!);
           const current = s.key === currentKey;
@@ -50,16 +50,16 @@ export function BriefPanel({ data, currentKey }: { data: OnboardingData; current
             <li key={s.key} className="flex items-center gap-3 py-2.5 min-h-[44px]">
               <span
                 className={`flex items-center justify-center w-5 h-5 rounded-full shrink-0 ${
-                  value ? "bg-[#8B5CF6] text-white" : current ? "border-2 border-[#8B5CF6]" : "border border-[#3F3F48]"
+                  value ? "bg-violet text-white" : current ? "border-2 border-violet" : "border border-line-hover"
                 }`}
                 aria-hidden="true"
               >
                 {value && <Check className="w-3 h-3" strokeWidth={3} />}
               </span>
-              <span className={`text-[14px] w-[132px] shrink-0 ${current ? "text-[#F4F4F5] font-medium" : "text-[#B4B4BC]"}`}>
+              <span className={`text-[14px] w-[132px] shrink-0 ${current ? "text-ink font-medium" : "text-soft"}`}>
                 {BRIEF_LABELS[s.key]}
               </span>
-              <span className={`text-[14px] min-w-0 truncate ${value ? "text-[#F4F4F5]" : "text-[#8B8B94]"}`}>
+              <span className={`text-[14px] min-w-0 truncate ${value ? "text-ink" : "text-muted"}`}>
                 {value
                   ? s.key === "website"
                     ? displayDomain(value)
@@ -77,8 +77,8 @@ export function BriefPanel({ data, currentKey }: { data: OnboardingData; current
         })}
       </ol>
 
-      <div className="mt-5 pt-4 border-t border-[#1F1F24]">
-        <p className="text-[13px] text-[#B4B4BC] mb-3">Then the research runs, in four stages</p>
+      <div className="mt-5 pt-4 border-t border-hair">
+        <p className="text-[13px] text-soft mb-3">Then the research runs, in four stages</p>
         <PipelineStrip labelled />
       </div>
     </div>

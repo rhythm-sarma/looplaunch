@@ -25,9 +25,9 @@ export function AnalysisStatusMark({ status, size = 14, delay = 200 }: { status:
       status={shown.mark}
       progress={shown.mark === "running" ? shown.progress : undefined}
       size={size}
-      color="#FBBF24"
-      doneColor="#8B5CF6"
-      errorColor="#F87171"
+      color="var(--c-purple-mark)"
+      doneColor="var(--c-violet)"
+      errorColor="var(--c-danger)"
     />
   );
 }

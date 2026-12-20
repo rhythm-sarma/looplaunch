@@ -18,5 +18,7 @@ ALTER TABLE public.framework_chunks ENABLE ROW LEVEL SECURITY;
 
 -- The search function runs with the caller's rights, so it finds nothing for those roles
 -- anyway; taking away their right to call it keeps it server-only on purpose.
-REVOKE EXECUTE ON FUNCTION public.match_framework_chunks(vector, INT, FLOAT, TEXT) FROM anon, authenticated;
+-- Postgres lets PUBLIC (every role) call a new function, so PUBLIC has to lose it too:
+-- revoking from anon and authenticated alone still left the search callable with the anon key.
+REVOKE EXECUTE ON FUNCTION public.match_framework_chunks(vector, INT, FLOAT, TEXT) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.match_framework_chunks(vector, INT, FLOAT, TEXT) TO service_role;

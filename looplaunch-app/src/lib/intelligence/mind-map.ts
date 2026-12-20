@@ -4,19 +4,47 @@
  */
 
 /** Where an opened point can take you on the analysis page. */
-export type MindMapLink = { tab: "strategy"; day: number } | { tab: "strategy"; section: number } | { tab: "content"; script: string };
+export type MindMapLink =
+  | { tab: "strategy"; day: number }
+  | { tab: "strategy"; section: number }
+  | { tab: "strategy"; part: "stop-start" | "track" }
+  | { tab: "content"; script: string }
+  /** The Content tab itself: where the scripts get written */
+  | { tab: "content" };
+
+/** What a point is, for its colour and icon. Maps read from plain text don't know, and go without. */
+export type MindMapLeafKind = "part" | "stop" | "start" | "track" | "day" | "script" | "write";
+export type MindMapBranchKind = "strategy" | "rules" | "days" | "content";
 
 export interface MindMapLeaf {
+  kind?: MindMapLeafKind;
   /** Short, scannable label */
   label: string;
+  /** The opened point's heading, when it differs from the label ("Monday: Fix the first impression") */
+  title?: string;
+  /** A small line under the heading: "Reel · About 25 seconds · Tuesday" */
+  meta?: string;
   /** Full text, shown when the point is opened */
   detail?: string;
+  /** Steps or items, shown as a list when the point is opened */
+  list?: string[];
+  /** A quieter last line: why a day matters, a script's opening shot */
+  note?: string;
+  /** A day ticked off on the Strategy tab, or a script that's posted */
+  done?: boolean;
+  /** The day to do next */
+  next?: boolean;
   /** Maps built from a laid-out plan link each point to its place in the other tabs */
   link?: MindMapLink;
 }
 
 export interface MindMapBranch {
   label: string;
+  kind?: MindMapBranchKind;
+  /** What the branch holds, shown when it's opened */
+  detail?: string;
+  /** Which side of the centre it grows on; maps without sides are balanced by the view */
+  side?: "left" | "right";
   leaves: MindMapLeaf[];
 }
 

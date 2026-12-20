@@ -3,6 +3,8 @@ import type { Metadata, Viewport } from "next";
 import { Figtree } from "next/font/google";
 import { GeistMono } from "geist/font/mono";
 import { getSiteUrl, siteConfig } from "@/lib/seo";
+import { THEME_SCRIPT } from "@/lib/theme";
+import { BrowserBar } from "@/components/ui/BrowserBar";
 import { Toaster } from "@/components/ui/Toaster";
 import { NavProgress } from "@/components/app/NavProgress";
 import { GoogleAnalytics } from "@/components/analytics/GoogleAnalytics";
@@ -18,7 +20,6 @@ const figtree = Figtree({
 const siteUrl = getSiteUrl();
 
 export const viewport: Viewport = {
-  themeColor: "#000000",
   width: "device-width",
   initialScale: 1,
 };
@@ -138,8 +139,12 @@ export default function RootLayout({
 }>) {
   return (
     // data-scroll-behavior: Next turns the smooth scrolling off while it jumps to the top of a new page.
-    <html lang="en" data-scroll-behavior="smooth" className={`${figtree.variable} ${GeistMono.variable} h-full antialiased`}>
+    // data-theme: the script below turns it to light before the first paint, so React mustn't mind the difference.
+    <html lang="en" data-theme="dark" suppressHydrationWarning data-scroll-behavior="smooth" className={`${figtree.variable} ${GeistMono.variable} h-full antialiased`}>
       <head>
+        {/* Here and not in `viewport`: Next writes that one again on every page change, back to dark */}
+        <meta name="theme-color" content="#000000" />
+        <script dangerouslySetInnerHTML={{ __html: THEME_SCRIPT }} />
         <script
           type="application/ld+json"
           dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }}
@@ -147,6 +152,7 @@ export default function RootLayout({
       </head>
       <body className="min-h-full flex flex-col">
         <GoogleAnalytics />
+        <BrowserBar />
         <Suspense fallback={null}>
           <NavProgress />
         </Suspense>

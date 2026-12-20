@@ -7,15 +7,15 @@
 
 import { NextResponse } from "next/server";
 import { rejectIfNoAccess } from "@/lib/auth/team-guard";
-import { getCurrentUser } from "@/lib/auth/supabase-server";
+import { getSignedInClaims } from "@/lib/auth/supabase-server";
 import { deleteOwnedSession } from "@/lib/intelligence/store";
 
 export async function POST(request: Request) {
   const denied = await rejectIfNoAccess();
   if (denied) return denied;
 
-  const user = await getCurrentUser();
-  if (!user) {
+  const claims = await getSignedInClaims();
+  if (!claims) {
     return NextResponse.json({ error: "Log in to delete analyses." }, { status: 401 });
   }
 
@@ -25,7 +25,7 @@ export async function POST(request: Request) {
   }
 
   // Only the owner can delete. Unowned analyses don't appear in anyone's History.
-  const result = await deleteOwnedSession(body.sessionId, user.id);
+  const result = await deleteOwnedSession(body.sessionId, claims.userId);
   if (result === "not-found") {
     return NextResponse.json({ error: "Analysis not found" }, { status: 404 });
   }

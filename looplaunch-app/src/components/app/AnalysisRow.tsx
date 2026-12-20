@@ -3,6 +3,7 @@ import { PipelineStrip } from "@/components/dashboard/PipelineStrip";
 import { AnalysisStatusMark } from "./AnalysisStatusMark";
 import { displayDomain, type SessionSummary } from "@/lib/intelligence/summary";
 import { DeleteAnalysisButton } from "./DeleteAnalysisButton";
+import { HISTORY_COLUMNS } from "./history-columns";
 
 export { AnalysisStatusMark };
 
@@ -16,15 +17,12 @@ export function timeAgo(iso: string): string {
 }
 
 export function statusText(s: SessionSummary): { label: string; tone: string } {
-  if (s.status === "ready") return { label: "Strategy ready", tone: "text-[#F4F4F5]" };
-  if (s.status === "error") return { label: "Didn't finish", tone: "text-[#F87171]" };
-  return { label: "Researching", tone: "text-[#FBBF24]" };
+  if (s.status === "ready") return { label: "Strategy ready", tone: "text-ink" };
+  if (s.status === "error") return { label: "Didn't finish", tone: "text-danger" };
+  return { label: "Researching", tone: "text-purple-mark" };
 }
 
 export const openHref = (s: SessionSummary) => `/intelligence?session=${encodeURIComponent(s.id)}`;
-
-/** Column widths shared by the History header row and its rows. */
-export const HISTORY_COLUMNS = "sm:grid-cols-[minmax(0,1fr)_120px_76px_112px]";
 
 interface AnalysisRowProps {
   session: SessionSummary;
@@ -44,24 +42,24 @@ export function AnalysisRow({ session: s, detailed = false }: AnalysisRowProps) 
     <div className="group relative">
       <Link
         href={openHref(s)}
-        className={`grid grid-cols-1 ${columns} items-center gap-x-4 min-h-[63px] rounded-[14px] bg-[#1C1C21] px-4 py-3 sm:py-2.5 hover:bg-[#232329] focus-visible:bg-[#232329] transition-colors ${
+        className={`grid grid-cols-1 ${columns} items-center gap-x-4 min-h-[63px] rounded-[14px] bg-field px-4 py-3 sm:py-2.5 hover:bg-hover focus-visible:bg-hover transition-colors ${
           detailed ? "pr-14" : ""
         }`}
       >
         <span className="min-w-0">
           <span className="block text-[14px] font-medium truncate">{s.companyName}</span>
-          <span className="block text-[12px] text-[#8B8B94] truncate">
+          <span className="block text-[12px] text-muted truncate">
             {[displayDomain(s.website), s.industry].filter(Boolean).join(" · ")}
           </span>
           {detailed && s.lastQuestion && (
-            <span className="block mt-1 text-[13px] text-[#B4B4BC] truncate">Last asked: {s.lastQuestion}</span>
+            <span className="block mt-1 text-[13px] text-soft truncate">Last asked: {s.lastQuestion}</span>
           )}
         </span>
         <span className="hidden sm:block">
           <PipelineStrip status={s.status} />
         </span>
         {detailed && (
-          <span className="hidden sm:block text-right text-[13px] text-[#B4B4BC] tabular-nums">
+          <span className="hidden sm:block text-right text-[13px] text-soft tabular-nums">
             {s.questionCount || 0}
             <span className="sr-only"> questions asked</span>
           </span>
@@ -71,7 +69,7 @@ export function AnalysisRow({ session: s, detailed = false }: AnalysisRowProps) 
             <AnalysisStatusMark status={s.status} />
             {st.label}
           </span>
-          <span className="sm:block text-[12px] text-[#8B8B94] tabular-nums">{timeAgo(s.updatedAt)}</span>
+          <span className="sm:block text-[12px] text-muted tabular-nums">{timeAgo(s.updatedAt)}</span>
         </span>
       </Link>
       {detailed && (

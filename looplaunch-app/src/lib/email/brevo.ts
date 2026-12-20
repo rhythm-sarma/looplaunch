@@ -55,9 +55,37 @@ export async function sendEmail(email: OutgoingEmail): Promise<boolean> {
   return true;
 }
 
-/** The email someone logs in with, for sends that happen without them (the morning emails). */
-export async function accountEmail(userId: string): Promise<string | null> {
-  const { data, error } = (await getSupabase()?.auth.admin.getUserById(userId)) ?? { data: null, error: null };
-  if (error) console.warn("[Email] Looking up an account email failed:", error.message);
-  return data?.user?.email ?? null;
+/** Accounts in one page of Supabase's user list (its maximum) */
+const USERS_PER_PAGE = 1000;
+/** After this many pages, looking up who's left one by one is quicker */
+const MAX_USER_PAGES = 5;
+
+/**
+ * The emails people log in with, by user id, for sends that happen without them (the morning
+ * emails). Several people are one request for the user list instead of a lookup each.
+ */
+export async function accountEmails(userIds: string[]): Promise<Map<string, string>> {
+  const emails = new Map<string, string>();
+  const admin = getSupabase()?.auth.admin;
+  const left = new Set(userIds);
+  if (!admin || !left.size) return emails;
+
+  for (let page = 1; left.size > 1 && page <= MAX_USER_PAGES; page++) {
+    const { data, error } = await admin.listUsers({ page, perPage: USERS_PER_PAGE });
+    if (error) {
+      console.warn("[Email] Listing account emails failed:", error.message);
+      break;
+    }
+    for (const user of data.users) if (left.delete(user.id) && user.email) emails.set(user.id, user.email);
+    if (data.users.length < USERS_PER_PAGE) break;
+  }
+
+  await Promise.all(
+    [...left].map(async (id) => {
+      const { data, error } = await admin.getUserById(id);
+      if (error) console.warn("[Email] Looking up an account email failed:", error.message);
+      if (data?.user?.email) emails.set(id, data.user.email);
+    })
+  );
+  return emails;
 }

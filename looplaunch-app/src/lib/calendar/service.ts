@@ -3,7 +3,8 @@
  * events, the test send, the morning send for everyone, and disconnecting.
  */
 
-import { accountEmail } from "@/lib/email/brevo";
+import { groupBy, inBatches } from "@/lib/email/batches";
+import { accountEmails } from "@/lib/email/brevo";
 import { agendaItems, agendaText, dayWindow, isDue, safeTimeZone, type Agenda } from "./agenda";
 import { calendarFeatures, googleClient, manageUrl } from "./config";
 import { decryptToken, encryptToken, tokenKeyFromEnv } from "./crypto";
@@ -19,13 +20,14 @@ import {
   revokeToken,
 } from "./google";
 import {
-  claimDailySend,
+  claimDailySends,
   deleteConnection,
   findConnection,
   findStoredConnection,
   listActiveConnections,
   markNeedsReconnect,
-  recordSend,
+  recordNotSent,
+  recordSent,
   saveConnection,
   type StoredConnection,
 } from "./store";
@@ -145,40 +147,56 @@ export interface DailyRunSummary {
 
 /**
  * The morning send, run every hour by a scheduler: each person whose chosen hour has come in their
- * own time zone gets today's agenda once.
+ * own time zone gets today's agenda once. People go a batch at a time (lib/email/batches.ts), so
+ * the number of queries grows with the batches, not with the people.
  */
 export async function runDailyAgendas(now = new Date()): Promise<DailyRunSummary> {
-  const connections = await listActiveConnections();
-  const summary: DailyRunSummary = { connections: connections.length, due: 0, sent: 0, notSent: 0, failed: 0, reconnect: 0 };
+  const people = await listActiveConnections();
+  const summary: DailyRunSummary = { connections: people.length, due: 0, sent: 0, notSent: 0, failed: 0, reconnect: 0 };
 
-  for (const connection of connections) {
-    const { due, date } = isDue(connection, now);
-    if (!due) continue;
-    summary.due++;
-    // Another run may have taken it a moment ago.
-    if (!(await claimDailySend(connection.userId, date))) continue;
+  const due = people.flatMap((person) => {
+    const { due: isNow, date } = isDue(person, now);
+    return isNow ? [{ ...person, date }] : [];
+  });
+  summary.due = due.length;
 
-    try {
-      const agenda = await buildTodaysAgenda(connection, now);
-      const email = connection.channel === "email" ? await accountEmail(connection.userId) : null;
-      const delivery = await deliverAgenda({ channel: connection.channel, email, whatsapp: connection.whatsapp }, agenda);
-      if (delivery.delivered) {
-        await recordSend(connection.userId, { ok: true });
-        summary.sent++;
-      } else {
-        await recordSend(connection.userId, { ok: false, error: delivery.reason, previousDate: connection.lastSentOn });
-        summary.notSent++;
-      }
-    } catch (error) {
-      if (error instanceof GoogleApiError && error.needsReconnect) {
-        await markNeedsReconnect(connection.userId, error.message);
-        summary.reconnect++;
-      } else {
-        console.error("[Calendar] Daily agenda failed for one person:", message(error));
-        await recordSend(connection.userId, { ok: false, error: message(error), previousDate: connection.lastSentOn });
-        summary.failed++;
-      }
-    }
+  // Today's date depends on the time zone, so each batch is people who share it.
+  for (const batch of groupBy(due, (p) => p.date).flatMap((sameDay) => inBatches(sameDay))) {
+    // Another run may have taken some of them a moment ago.
+    const connections = await claimDailySends(batch.map((p) => p.userId), batch[0].date);
+    const emails = await accountEmails(connections.filter((c) => c.channel === "email").map((c) => c.userId));
+    const before = new Map(batch.map((p) => [p.userId, p.lastSentOn]));
+    const sent: string[] = [];
+
+    await Promise.all(
+      connections.map(async (connection) => {
+        const previousDate = before.get(connection.userId) ?? null;
+        try {
+          const agenda = await buildTodaysAgenda(connection, now);
+          const delivery = await deliverAgenda(
+            { channel: connection.channel, email: emails.get(connection.userId) ?? null, whatsapp: connection.whatsapp },
+            agenda
+          );
+          if (delivery.delivered) {
+            sent.push(connection.userId);
+            summary.sent++;
+          } else {
+            await recordNotSent(connection.userId, delivery.reason, previousDate);
+            summary.notSent++;
+          }
+        } catch (error) {
+          if (error instanceof GoogleApiError && error.needsReconnect) {
+            await markNeedsReconnect(connection.userId, error.message);
+            summary.reconnect++;
+          } else {
+            console.error("[Calendar] Daily agenda failed for one person:", message(error));
+            await recordNotSent(connection.userId, message(error), previousDate);
+            summary.failed++;
+          }
+        }
+      })
+    );
+    await recordSent(sent);
   }
   return summary;
 }

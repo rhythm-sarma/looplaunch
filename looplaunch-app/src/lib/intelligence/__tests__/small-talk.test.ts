@@ -18,7 +18,7 @@ describe("Messages that aren't questions", () => {
   test("the reply fits the message and points to what to do on that tab", () => {
     assert.match(smallTalkReply("ok", "content"), /^Got it\. Pick a script/);
     assert.match(smallTalkReply("thanks!", "strategy"), /^Happy to help\. Tick a day/);
-    assert.match(smallTalkReply("hey", "research"), /^Hi! Ask me about a buyer question/);
-    assert.ok(!/[—–]/.test(smallTalkReply("ok", "mindmap")), "no dashes");
+    assert.match(smallTalkReply("hey", "content", false), /^Hi! Slide to write your scripts/, "no script to pick yet");
+    assert.ok(!/[—–]/.test(smallTalkReply("ok", "strategy")), "no dashes");
   });
 });

@@ -7,40 +7,53 @@
  * Requires a valid sessionId with status "ready". For a signed-out visitor the first answer
  * (their 7-day strategy) is written and saved but not sent: they see it once they log in.
  * Anything after that needs a login.
+ *
+ * A next week is a long answer. When Google's AI is slow, it answers 202 { writing: true } after a
+ * minute and the writing goes on; the page asks again with `waiting: true`, which joins that run
+ * and never starts one (the same way as the plan route).
  */
 
 import { NextResponse } from "next/server";
 import { rejectIfNoAccess } from "@/lib/auth/team-guard";
-import { getSession, addMessageToSession } from "@/lib/intelligence/store";
+import { getSession, addMessagesToSession } from "@/lib/intelligence/store";
 import { claimStrategy, releaseStrategy } from "@/lib/intelligence/pending";
 import { canUseSession } from "@/lib/auth/session-access";
 import { getSignedInClaims } from "@/lib/auth/supabase-server";
-import { answerQuestion } from "@/lib/ai/gemini";
+import { answerQuestion, writeVideoScripts } from "@/lib/ai/gemini";
 import { retrieveFrameworkContext } from "@/lib/ai/framework-retriever";
 import { researchQuestion } from "@/lib/research/tavily";
 import { analyzeUserQuery } from "@/lib/ai/query-classifier";
-import { humanizeMessage } from "@/lib/intelligence/humanize";
-import { historyFor, isBuiltInPrompt, sectionContextFor, strategyAnswers } from "@/lib/intelligence/plan";
+import { contentWeeks, isNextWeekRequest, weekAnswer, weekPlanAnswer, weekToWrite } from "@/lib/intelligence/content-weeks";
+import { humanizeMessage, stripDashes } from "@/lib/intelligence/humanize";
+import { cleanScripts, cleanWeekDays, historyFor, isBuiltInPrompt, sectionContextFor, strategyAnswers } from "@/lib/intelligence/plan";
 import { isSmallTalk, smallTalkReply } from "@/lib/intelligence/small-talk";
+import { AI_BUSY, settleWithin } from "@/lib/intelligence/still-writing";
+import { CONTENT_REDIRECT, contentRedirectReply, isContentPointer, isContentQuestion, isScriptSetRequest } from "@/lib/intelligence/strategy-chat";
 import type {
-  AnalysisSection,
   AskResponse,
+  AskSection,
   StrategicQuestion,
   ChatMessage,
+  PlanDay,
   TavilySearchResult,
+  VideoScript,
 } from "@/lib/intelligence/types";
 
-const SECTIONS: AnalysisSection[] = ["strategy", "content", "mindmap", "research"];
 import { rejectIfTooMany } from "@/lib/security/rate-limit";
+
+/** One next week per strategy at a time: a second request (a slow first one, two open tabs) joins it, so it's never written or paid for twice. */
+const state = globalThis as unknown as { __weekRuns?: Map<string, Promise<boolean>> };
+const weekRuns = (state.__weekRuns ??= new Map());
 
 export async function POST(request: Request) {
   const denied = await rejectIfNoAccess();
   if (denied) return denied;
-  const limited = rejectIfTooMany(request, "ask", (await getSignedInClaims())?.userId);
+  const claims = await getSignedInClaims();
+  const limited = rejectIfTooMany(request, "ask", claims?.userId);
   if (limited) return limited;
 
   try {
-    const body = (await request.json()) as Partial<StrategicQuestion> & { planId?: string };
+    const body = (await request.json()) as Partial<StrategicQuestion> & { planId?: string; waiting?: boolean };
 
     // Validate input
     if (!body.sessionId || !body.question) {
@@ -52,11 +65,7 @@ export async function POST(request: Request) {
 
     const { sessionId, question } = body;
     // The tab it was asked from; the built-in strategy prompts belong to no tab.
-    const section: AnalysisSection | undefined = isBuiltInPrompt(question)
-      ? undefined
-      : SECTIONS.includes(body.section as AnalysisSection)
-        ? (body.section as AnalysisSection)
-        : "strategy";
+    const section: AskSection | undefined = isBuiltInPrompt(question) ? undefined : body.section === "content" ? "content" : "strategy";
     console.log(`\n[PIPELINE] Strategic question received (Session: ${sessionId})`);
     console.log(`[PIPELINE] Question: "${question}"`);
 
@@ -85,7 +94,7 @@ export async function POST(request: Request) {
     // Signed-out visitors may only start their first answer. Counting replies (not questions)
     // still lets them retry a first strategy that failed.
     const hasReply = session.messages?.some((m) => m.role === "assistant");
-    const signedIn = Boolean(await getSignedInClaims());
+    const signedIn = Boolean(claims);
     if (hasReply && !signedIn) {
       return NextResponse.json(
         { error: "Log in to keep chatting with Loopy.", loginRequired: true },
@@ -119,7 +128,7 @@ export async function POST(request: Request) {
       return NextResponse.json({ pending: true }, { status: 202 });
     }
     try {
-      return await answerAndSave(session, sessionId, question, signedIn, section, typeof body.planId === "string" ? body.planId : undefined);
+      return await answerAndSave(session, sessionId, question, signedIn, section, typeof body.planId === "string" ? body.planId : undefined, body.waiting === true);
     } finally {
       if (first) releaseStrategy(sessionId);
     }
@@ -137,37 +146,86 @@ async function answerAndSave(
   sessionId: string,
   question: string,
   signedIn: boolean,
-  section: AnalysisSection | undefined,
-  planId: string | undefined
+  section: AskSection | undefined,
+  planId: string | undefined,
+  waiting: boolean
 ) {
   // Checked by the caller already; repeated so TypeScript knows both are there.
   if (!session.companyIntelligence || !session.marketIntelligence) {
     return NextResponse.json({ error: "Intelligence data is incomplete. Please re-run the gathering pipeline." }, { status: 500 });
   }
 
-  // "ok", "thanks", "hi": not questions, so a short reply and no model call (it used to cost a
-  // full answer, and an "ok" after an offer once wrote a whole set of scripts).
-  if (section && isSmallTalk(question)) {
+  /** A short reply that needs no model call, saved like any other. */
+  const ready = async (reply: string, queryIntent: string) => {
     const now = new Date().toISOString();
-    const reply = smallTalkReply(question, section);
-    await addMessageToSession(sessionId, { id: `msg_u_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`, role: "user", content: question, timestamp: now, section });
-    await addMessageToSession(sessionId, { id: `msg_a_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`, role: "assistant", content: reply, timestamp: now, section, followUpQuestions: [], queryIntent: "small_talk" });
+    await addMessagesToSession(sessionId, [
+      { id: `msg_u_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`, role: "user", content: question, timestamp: now, section },
+      { id: `msg_a_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`, role: "assistant", content: reply, timestamp: now, section, followUpQuestions: [], queryIntent },
+    ]);
     if (!signedIn) return NextResponse.json({ locked: true });
     const response: AskResponse = {
-      answer: { question, answer: reply, confidence: "high", followUpQuestions: [], generatedAt: now, queryIntent: "small_talk" },
+      answer: { question, answer: reply, confidence: "high", followUpQuestions: [], generatedAt: now, queryIntent },
       messages: session.messages?.map(humanizeMessage),
     };
     return NextResponse.json(response);
-  }
+  };
 
   // Capture conversation history before this turn. A question from a tab sees the strategies and
   // that tab's own questions, not the other tabs' (src/lib/intelligence/plan.ts historyFor).
   const allMessages: ChatMessage[] = session.messages ? [...session.messages] : [];
   const priorHistory: ChatMessage[] = section ? historyFor(allMessages, section) : allMessages;
 
-  // What the tab shows (the plan, the scripts, the research), for an answer about it
+  // What the tab shows (the plan, the scripts), for an answer about it
   const strategies = strategyAnswers(allMessages);
   const shown = strategies.find((s) => s.message.id === planId) ?? strategies.at(-1);
+  const hasScripts = (shown?.message.scripts?.length ?? 0) > 0;
+
+  // "ok", "thanks", "hi": not questions, so a short reply (it used to cost a full answer, and an
+  // "ok" after an offer once wrote a whole set of scripts).
+  if (section && isSmallTalk(question)) return ready(smallTalkReply(question, section, hasScripts), "small_talk");
+
+  // The next week: its plan and its scripts, written together and saved for both tabs, so the Excel
+  // download has the whole week under the ones before it.
+  if (section && shown && isNextWeekRequest(question)) {
+    if (section === "content" && !hasScripts) {
+      return ready('Slide "Write my scripts" at the top of this page first. Once this week\'s set is there, ask me for another week and I\'ll build on it.', "small_talk");
+    }
+    const key = `${sessionId}:${shown.message.id}`;
+    let run = weekRuns.get(key);
+    if (!run && !waiting) {
+      run = writeNextWeek(session, sessionId, question, shown.message, allMessages, section).finally(() => weekRuns.delete(key));
+      weekRuns.set(key, run);
+    }
+    if (run) {
+      const written = await settleWithin(run);
+      if (!written.done) return NextResponse.json({ writing: true }, { status: 202 });
+      if (!written.value) return NextResponse.json({ error: "Loopy couldn't write the next week just now (the AI service is busy). Please try again in a moment.", retryable: true }, { status: 503 });
+    }
+    // Read again: a run this request joined saved its answers after the session was read
+    const messages = (await getSession(sessionId))?.messages ?? [];
+    const ofWeek = messages.filter((m) => m.role === "assistant" && m.week?.strategyId === shown.message.id);
+    const answer = ofWeek.findLast((m) => m.section === section) ?? ofWeek.at(-1);
+    // It ended between two looks, without a week
+    if (!answer || (!run && messages[messages.length - 1]?.queryIntent !== "next_week")) return NextResponse.json({ error: AI_BUSY, retryable: true }, { status: 503 });
+    const response: AskResponse = {
+      answer: { question, answer: answer.content, confidence: "high", followUpQuestions: [], generatedAt: answer.timestamp, queryIntent: "next_week" },
+      messages: messages.map(humanizeMessage),
+    };
+    return NextResponse.json(response);
+  }
+
+  // The Strategy chat is for strategy only: content questions go to the Content section, where
+  // their own question is waiting in the bar (SectionThread's button).
+  if (section === "strategy") {
+    const company = session.companyIntelligence;
+    const sells = [session.onboardingInput?.coreOffer, company.industry, ...(company.products ?? [])].filter(Boolean).join(". ");
+    if (isContentQuestion(question, sells)) return ready(contentRedirectReply(question, { sells, hasScripts }), CONTENT_REDIRECT);
+  }
+  // One set of scripts, written by the slider on the Content tab (so every tab has the same ones)
+  if (section === "content" && shown && !hasScripts && isScriptSetRequest(question)) {
+    return ready('Slide "Write my scripts" at the top of this page and I\'ll write the whole set for your plan. Then ask me to change anything in them.', "small_talk");
+  }
+
   const sectionContext = section ? sectionContextFor(section, shown?.message, shown?.label) : undefined;
 
   // ─── STEP 1: The user's message (saved only once there's an answer, so a failed try leaves no orphan) ───
@@ -190,24 +248,17 @@ async function answerAndSave(
     console.log(`[QUERY UNDERSTANDING] Resolved Reference: ${analysis.resolvedReference}`);
   }
 
-  // ─── STEP 3: Selective Web Research (Only when factual search is required) ───
-  let researchResults: TavilySearchResult[] = [];
-  let researchStatus: "success" | "no_results" | "failed" | "unconfigured" = "unconfigured";
-
-  if (analysis.needsWebResearch && analysis.searchQuery) {
-    // Favour pages from the market this analysis researched (India for most businesses).
-    const research = await researchQuestion(analysis.searchQuery, {
-      country: session.marketIntelligence.research?.market.country,
-    });
-    researchResults = research.results;
-    researchStatus = research.status;
-  }
-
-  // ─── STEP 3.5: Retrieve Loop Launch Framework Knowledge (RAG) ───
-  const framework = await retrieveFrameworkContext(
-    question,
-    session.companyIntelligence?.industry
-  );
+  // ─── STEP 3: Web research (only for a factual question) and the Loop Launch frameworks that
+  // fit it (RAG), at the same time: neither needs the other ───
+  const [research, framework] = await Promise.all([
+    analysis.needsWebResearch && analysis.searchQuery
+      ? // Favour pages from the market this analysis researched (India for most businesses).
+        researchQuestion(analysis.searchQuery, { country: session.marketIntelligence.research?.market.country })
+      : null,
+    retrieveFrameworkContext(question, session.companyIntelligence?.industry),
+  ]);
+  const researchResults: TavilySearchResult[] = research?.results ?? [];
+  const researchStatus: "success" | "no_results" | "failed" | "unconfigured" = research?.status ?? "unconfigured";
 
   // ─── STEP 4: Conversational Strategic Reasoning ───
   let answer;
@@ -234,9 +285,8 @@ async function answerAndSave(
       { status: 503 }
     );
   }
-  await addMessageToSession(sessionId, userMessage);
 
-  // ─── STEP 5: Add Assistant Response to Persistent History ───
+  // ─── STEP 5: Add the question and its answer to the saved conversation ───
   const assistantMessage: ChatMessage = {
     id: `msg_a_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
     role: "assistant",
@@ -246,11 +296,12 @@ async function answerAndSave(
     sources: answer.sources,
     confidence: answer.confidence,
     followUpQuestions: answer.followUpQuestions,
-    queryIntent: analysis.intent,
+    // Loopy may send a question to the Content section by itself: it gets the same button.
+    queryIntent: section === "strategy" && isContentPointer(answer.answer) ? CONTENT_REDIRECT : analysis.intent,
     researchStatus: answer.researchStatus,
     ...(section ? { section } : {}),
   };
-  await addMessageToSession(sessionId, assistantMessage);
+  await addMessagesToSession(sessionId, [userMessage, assistantMessage]);
 
   console.log(`[PIPELINE] Conversational answer saved for session: ${sessionId}\n`);
 
@@ -263,4 +314,61 @@ async function answerAndSave(
     messages: session.messages?.map(humanizeMessage),
   };
   return NextResponse.json(response);
+}
+
+/**
+ * The next week of a strategy, in one AI call: what to do each day, and the scripts for its videos.
+ * Each tab gets its own part as an answer (the plan on Strategy, the scripts on Content), the tab
+ * it was asked from last, so that's the one the page shows arriving. False if it couldn't be written.
+ */
+async function writeNextWeek(
+  session: NonNullable<Awaited<ReturnType<typeof getSession>>>,
+  sessionId: string,
+  question: string,
+  strategy: ChatMessage,
+  messages: ChatMessage[],
+  section: AskSection
+): Promise<boolean> {
+  const weeks = contentWeeks(messages, strategy);
+  const n = weekToWrite(weeks, section);
+  // Planned in the Strategy chat before weeks came with scripts: keep that plan, write its scripts
+  const planned = weeks.find((w) => w.n === n)?.days ?? [];
+
+  let days: PlanDay[] = planned;
+  let scripts: VideoScript[] = [];
+  try {
+    const before = planned.length ? planned : weeks.flatMap((w) => w.days);
+    const raw = await writeVideoScripts({
+      company: session.companyIntelligence!,
+      market: session.marketIntelligence?.research?.market,
+      strategy: stripDashes(strategy.content),
+      days: before.map((d) => ({ day: d.day, title: d.title, task: d.task })),
+      next: { week: n, planWeek: planned.length === 0, have: weeks.flatMap((w) => w.scripts).map((s) => ({ title: s.title, hook: s.hook })) },
+    });
+    if (!planned.length) days = cleanWeekDays(raw);
+    scripts = cleanScripts(raw, days.length || 7);
+  } catch (error) {
+    console.warn(`[API] Couldn't write week ${n} for ${sessionId}:`, error instanceof Error ? error.message : String(error));
+  }
+  // The part they're waiting for has to be there
+  if (section === "strategy" ? !days.length : !scripts.length) return false;
+
+  const now = new Date().toISOString();
+  const newPlan = days.length > 0 && !planned.length;
+  const parts: Record<AskSection, Pick<ChatMessage, "content" | "scripts" | "week"> | null> = {
+    strategy: newPlan ? { content: weekPlanAnswer(days, n, scripts.length), week: { n, strategyId: strategy.id, days } } : null,
+    content: scripts.length ? { content: weekAnswer(scripts, n, days.length ? days : weeks[0].days, newPlan), scripts, week: { n, strategyId: strategy.id } } : null,
+  };
+  const id = () => `${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+  const added: ChatMessage[] = [];
+  for (const tab of section === "strategy" ? (["content", "strategy"] as const) : (["strategy", "content"] as const)) {
+    const part = parts[tab];
+    if (!part) continue;
+    added.push(
+      { id: `msg_u_${id()}`, role: "user", content: question, timestamp: now, section: tab },
+      { id: `msg_a_${id()}`, role: "assistant", timestamp: now, section: tab, followUpQuestions: [], queryIntent: "next_week", ...part }
+    );
+  }
+  await addMessagesToSession(sessionId, added);
+  return true;
 }

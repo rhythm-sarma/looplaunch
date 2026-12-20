@@ -3,6 +3,7 @@
  * service key only: row level security has no policies.
  */
 
+import { sharedCache } from "@/lib/cache/shared-cache";
 import { getSupabase } from "@/lib/db/supabase";
 import { safeTimeZone } from "@/lib/calendar/agenda";
 import { DEFAULT_PLAN_HOUR, cleanGuide, type DayGuide, type PlanEmailStatus } from "./plan";
@@ -98,8 +99,25 @@ function logError(action: string, error: { code?: string; message: string }) {
   console.error(`[Plan email] ${action} failed:`, error.message);
 }
 
+// Read on every analysis page and in Settings, changed about once a day. Every change below drops it.
+const found = sharedCache<StoredPlanEmail | null | undefined>("plan-emails", { ttlMs: 5 * 60_000, keep: (plan) => plan !== undefined });
+
+/** Runs a change to some people's rows, forgetting what was read about them before and after it. */
+async function changing<T>(userIds: string[], change: () => PromiseLike<T>): Promise<T> {
+  userIds.forEach(found.drop);
+  try {
+    return await change();
+  } finally {
+    userIds.forEach(found.drop);
+  }
+}
+
 /** The person's plan email, null if they have none, or undefined if the table can't be read. */
-export async function findPlanEmail(userId: string): Promise<StoredPlanEmail | null | undefined> {
+export function findPlanEmail(userId: string): Promise<StoredPlanEmail | null | undefined> {
+  return found.read(userId, () => readPlanEmail(userId));
+}
+
+async function readPlanEmail(userId: string): Promise<StoredPlanEmail | null | undefined> {
   const db = getSupabase();
   if (!db) return undefined;
   const { data, error } = await db.from(TABLE).select(COLUMNS).eq("user_id", userId).maybeSingle();
@@ -122,27 +140,29 @@ export async function savePlanEmail(input: {
 }): Promise<StoredPlanEmail | null> {
   const db = getSupabase();
   if (!db) return null;
-  const { data, error } = await db
-    .from(TABLE)
-    .upsert(
-      {
-        user_id: input.userId,
-        session_id: input.sessionId,
-        company: input.company,
-        steps: writeSteps(input.steps, input.guides ?? undefined),
-        next_step: 0,
-        time_zone: input.timeZone,
-        send_hour: input.sendHour,
-        status: "active",
-        last_sent_on: null,
-        last_sent_at: null,
-        last_error: null,
-        updated_at: new Date().toISOString(),
-      },
-      { onConflict: "user_id" }
-    )
-    .select(COLUMNS)
-    .single();
+  const { data, error } = await changing([input.userId], () =>
+    db
+      .from(TABLE)
+      .upsert(
+        {
+          user_id: input.userId,
+          session_id: input.sessionId,
+          company: input.company,
+          steps: writeSteps(input.steps, input.guides ?? undefined),
+          next_step: 0,
+          time_zone: input.timeZone,
+          send_hour: input.sendHour,
+          status: "active",
+          last_sent_on: null,
+          last_sent_at: null,
+          last_error: null,
+          updated_at: new Date().toISOString(),
+        },
+        { onConflict: "user_id" }
+      )
+      .select(COLUMNS)
+      .single()
+  );
   if (error) logError("Saving a plan email", error);
   return data ? toStored(data as Row) : null;
 }
@@ -151,56 +171,78 @@ export async function savePlanEmail(input: {
 export async function saveGuides(userId: string, sessionId: string, steps: string[], guides: (DayGuide | null)[]) {
   const db = getSupabase();
   if (!db) return;
-  const { error } = await db
-    .from(TABLE)
-    .update({ steps: writeSteps(steps, guides), updated_at: new Date().toISOString() })
-    .eq("user_id", userId)
-    .eq("session_id", sessionId);
+  const { error } = await changing([userId], () =>
+    db
+      .from(TABLE)
+      .update({ steps: writeSteps(steps, guides), updated_at: new Date().toISOString() })
+      .eq("user_id", userId)
+      .eq("session_id", sessionId)
+  );
   if (error) logError("Saving day guides", error);
 }
 
-export async function listActivePlanEmails(): Promise<StoredPlanEmail[]> {
+/** What deciding who's due needs. The steps and guides (most of a row) are read only when one is sent. */
+export interface PlanSchedule {
+  userId: string;
+  timeZone: string;
+  sendHour: number;
+  lastSentOn: string | null;
+}
+
+export async function listActivePlanEmails(): Promise<PlanSchedule[]> {
   const db = getSupabase();
   if (!db) return [];
-  const { data, error } = await db.from(TABLE).select(COLUMNS).eq("status", "active");
+  const { data, error } = await db.from(TABLE).select("user_id, time_zone, send_hour, last_sent_on").eq("status", "active");
   if (error) {
     logError("Listing plan emails", error);
     return [];
   }
-  return (data as Row[]).map(toStored);
+  return (data as Pick<Row, "user_id" | "time_zone" | "send_hour" | "last_sent_on">[]).map((row) => ({
+    userId: row.user_id,
+    timeZone: safeTimeZone(row.time_zone),
+    sendHour: row.send_hour ?? DEFAULT_PLAN_HOUR,
+    lastSentOn: row.last_sent_on,
+  }));
 }
 
-/** Take today's send for this person, so two overlapping runs can't both send it. */
-export async function claimPlanSend(userId: string, date: string): Promise<boolean> {
+/**
+ * Take today's send for these people, so two overlapping runs can't both send it. Returns the
+ * plans this run got, ready to send: one query to claim and read them all.
+ */
+export async function claimPlanSends(userIds: string[], date: string): Promise<StoredPlanEmail[]> {
   const db = getSupabase();
-  if (!db) return false;
-  const { data, error } = await db
-    .from(TABLE)
-    .update({ last_sent_on: date })
-    .eq("user_id", userId)
-    .eq("status", "active")
-    .or(`last_sent_on.is.null,last_sent_on.neq.${date}`)
-    .select("user_id");
-  if (error) logError("Claiming a send", error);
-  return Boolean(data?.length);
+  if (!db || !userIds.length) return [];
+  const { data, error } = await changing(userIds, () =>
+    db
+      .from(TABLE)
+      .update({ last_sent_on: date })
+      .in("user_id", userIds)
+      .eq("status", "active")
+      .or(`last_sent_on.is.null,last_sent_on.neq.${date}`)
+      .select(COLUMNS)
+  );
+  if (error) logError("Claiming sends", error);
+  return ((data ?? []) as Row[]).map(toStored);
 }
 
-/** After a step went out: move to the next one, or finish. */
-export async function recordPlanSent(userId: string, result: { nextStep: number; done: boolean; date: string }) {
+/** After a step went out: move to the next one, or finish. People at the same step are saved together. */
+export async function recordPlansSent(userIds: string[], result: { nextStep: number; done: boolean; date: string }) {
   const db = getSupabase();
-  if (!db) return;
+  if (!db || !userIds.length) return;
   const now = new Date().toISOString();
-  const { error } = await db
-    .from(TABLE)
-    .update({
-      next_step: result.nextStep,
-      status: result.done ? "done" : "active",
-      last_sent_on: result.date,
-      last_sent_at: now,
-      last_error: null,
-      updated_at: now,
-    })
-    .eq("user_id", userId);
+  const { error } = await changing(userIds, () =>
+    db
+      .from(TABLE)
+      .update({
+        next_step: result.nextStep,
+        status: result.done ? "done" : "active",
+        last_sent_on: result.date,
+        last_sent_at: now,
+        last_error: null,
+        updated_at: now,
+      })
+      .in("user_id", userIds)
+  );
   if (error) logError("Recording a send", error);
 }
 
@@ -208,10 +250,12 @@ export async function recordPlanSent(userId: string, result: { nextStep: number;
 export async function recordPlanFailed(userId: string, message: string, previousDate: string | null) {
   const db = getSupabase();
   if (!db) return;
-  const { error } = await db
-    .from(TABLE)
-    .update({ last_sent_on: previousDate, last_error: message.slice(0, 500), updated_at: new Date().toISOString() })
-    .eq("user_id", userId);
+  const { error } = await changing([userId], () =>
+    db
+      .from(TABLE)
+      .update({ last_sent_on: previousDate, last_error: message.slice(0, 500), updated_at: new Date().toISOString() })
+      .eq("user_id", userId)
+  );
   if (error) logError("Recording a failed send", error);
 }
 
@@ -219,12 +263,14 @@ export async function recordPlanFailed(userId: string, message: string, previous
 export async function updatePlanHour(userId: string, sendHour: number): Promise<StoredPlanEmail | null> {
   const db = getSupabase();
   if (!db) return null;
-  const { data, error } = await db
-    .from(TABLE)
-    .update({ send_hour: sendHour, updated_at: new Date().toISOString() })
-    .eq("user_id", userId)
-    .select(COLUMNS)
-    .maybeSingle();
+  const { data, error } = await changing([userId], () =>
+    db
+      .from(TABLE)
+      .update({ send_hour: sendHour, updated_at: new Date().toISOString() })
+      .eq("user_id", userId)
+      .select(COLUMNS)
+      .maybeSingle()
+  );
   if (error) logError("Changing the send time", error);
   return data ? toStored(data as Row) : null;
 }
@@ -232,7 +278,7 @@ export async function updatePlanHour(userId: string, sendHour: number): Promise<
 export async function deletePlanEmail(userId: string): Promise<boolean> {
   const db = getSupabase();
   if (!db) return false;
-  const { error } = await db.from(TABLE).delete().eq("user_id", userId);
+  const { error } = await changing([userId], () => db.from(TABLE).delete().eq("user_id", userId));
   if (error) logError("Stopping plan emails", error);
   return !error;
 }

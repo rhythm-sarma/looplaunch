@@ -1,18 +1,22 @@
 import assert from "node:assert/strict";
 import { beforeEach, describe, test } from "node:test";
 import type { GenerationConfig } from "@google/generative-ai";
-import { FALLBACK_MODEL, MAIN_MODEL, SKIP_MAIN_MS, isBusyError, mainTimeoutMs, modelWithFallback, resetFallbackState } from "../model-fallback";
+import { FALLBACK_MODEL, MAIN_MODEL, NoAnswerError, SKIP_MAIN_MS, isBusyError, mainTimeoutMs, modelWithFallback, resetFallbackState } from "../model-fallback";
 
 const BUSY = new Error(
   "[GoogleGenerativeAI Error]: Error fetching from https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent: [503 Service Unavailable] This model is currently experiencing high demand. Spikes in demand are usually temporary. Please try again later."
 );
 
+type Behaviour = Error | "hang" | "answer";
+
 /**
  * A stand-in for the Gemini client: each model answers with its name, throws what it's told
- * to, or (for "hang") never answers until its request is aborted.
+ * to, or (for "hang") never answers until its request is aborted. A list is one behaviour per
+ * call, the last one repeating.
  */
-function fakeClient(throws: Partial<Record<string, Error | "hang">> = {}) {
+function fakeClient(throws: Partial<Record<string, Behaviour | Behaviour[]>> = {}) {
   const calls: string[] = [];
+  const aborted: string[] = [];
   const configs: Record<string, GenerationConfig | undefined> = {};
   const client = {
     getGenerativeModel({ model, generationConfig }: { model: string; generationConfig?: GenerationConfig }) {
@@ -20,9 +24,15 @@ function fakeClient(throws: Partial<Record<string, Error | "hang">> = {}) {
       return {
         async generateContent(_request: unknown, options?: { signal?: AbortSignal }) {
           calls.push(model);
-          const err = throws[model];
+          const told = throws[model];
+          const err = Array.isArray(told) ? told[Math.min(calls.filter((c) => c === model).length, told.length) - 1] : told;
           if (err === "hang") {
-            await new Promise((_, reject) => options?.signal?.addEventListener("abort", () => reject(new Error("Request aborted when fetching"))));
+            await new Promise((_, reject) =>
+              options?.signal?.addEventListener("abort", () => {
+                aborted.push(model);
+                reject(new Error("Request aborted when fetching"));
+              })
+            );
           }
           if (err instanceof Error) throw err;
           return { response: { text: () => model } };
@@ -30,7 +40,7 @@ function fakeClient(throws: Partial<Record<string, Error | "hang">> = {}) {
       };
     },
   };
-  return { client: client as unknown as Parameters<typeof modelWithFallback>[0], calls, configs };
+  return { client: client as unknown as Parameters<typeof modelWithFallback>[0], calls, aborted, configs };
 }
 
 const ask = async (model: ReturnType<typeof modelWithFallback>) => (await model.generateContent("hi")).response.text();
@@ -101,6 +111,37 @@ describe("modelWithFallback", () => {
   test("if the fallback is busy too, its error reaches the caller (who retries)", async () => {
     const { client } = fakeClient({ [MAIN_MODEL]: BUSY, [FALLBACK_MODEL]: BUSY });
     await assert.rejects(ask(modelWithFallback(client, {})), BUSY);
+  });
+
+  test("while the fallback is slow, flash-lite gets more tries; its answer wins and ends the rest period", async () => {
+    const { client, calls, aborted } = fakeClient({ [MAIN_MODEL]: [BUSY, BUSY, "answer"], [FALLBACK_MODEL]: "hang" });
+    const model = modelWithFallback(client, { maxOutputTokens: 500 }, { now: () => 7_000_000, mainAgainMs: [5, 10] });
+    assert.equal(await ask(model), MAIN_MODEL);
+    assert.deepEqual(calls, [MAIN_MODEL, FALLBACK_MODEL, MAIN_MODEL, MAIN_MODEL]);
+    assert.deepEqual(aborted, [FALLBACK_MODEL]);
+    // Back to flash-lite first, without waiting out the five minutes.
+    await ask(model);
+    assert.deepEqual(calls.slice(4), [MAIN_MODEL]);
+  });
+
+  test("the fallback's answer wins when it comes first, and no more tries follow", async () => {
+    const { client, calls } = fakeClient({ [MAIN_MODEL]: BUSY });
+    assert.equal(await ask(modelWithFallback(client, {}, { mainAgainMs: [15] })), FALLBACK_MODEL);
+    await new Promise((r) => setTimeout(r, 60));
+    assert.deepEqual(calls, [MAIN_MODEL, FALLBACK_MODEL]);
+  });
+
+  test("when neither answers in time it says so, and stops both", async () => {
+    const { client, calls, aborted } = fakeClient({ [MAIN_MODEL]: [BUSY, "hang"], [FALLBACK_MODEL]: "hang" });
+    await assert.rejects(ask(modelWithFallback(client, {}, { fallbackTimeoutMs: 60, mainAgainMs: [10] })), NoAnswerError);
+    assert.deepEqual(calls, [MAIN_MODEL, FALLBACK_MODEL, MAIN_MODEL]);
+    assert.deepEqual([...aborted].sort(), [FALLBACK_MODEL, MAIN_MODEL].sort());
+  });
+
+  test("a later try of flash-lite that fails for another reason leaves it to the fallback", async () => {
+    const { client, calls } = fakeClient({ [MAIN_MODEL]: [BUSY, new Error("[400 Bad Request] Invalid JSON payload")], [FALLBACK_MODEL]: "hang" });
+    await assert.rejects(ask(modelWithFallback(client, {}, { fallbackTimeoutMs: 80, mainAgainMs: [5] })), NoAnswerError);
+    assert.deepEqual(calls, [MAIN_MODEL, FALLBACK_MODEL, MAIN_MODEL]);
   });
 
   test("the fallback thinks little and gets extra room, so short answers aren't cut off", () => {

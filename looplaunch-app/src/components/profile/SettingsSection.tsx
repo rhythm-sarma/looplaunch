@@ -14,15 +14,15 @@ export function SettingsSection({ id, title, description, danger = false, childr
   return (
     <section
       aria-labelledby={id}
-      className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_minmax(0,2fr)] gap-x-10 gap-y-4 py-8 border-t border-[#1C1C21]"
+      className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_minmax(0,2fr)] gap-x-10 gap-y-4 py-8 border-t border-edge"
     >
       <div className="lg:pt-1">
-        <h2 id={id} className={`text-[16px] font-medium ${danger ? "text-[#F87171]" : "text-[#F4F4F5]"}`}>
+        <h2 id={id} className={`text-[16px] font-medium ${danger ? "text-danger" : "text-ink"}`}>
           {title}
         </h2>
-        {description && <p className="mt-1 text-[14px] leading-6 text-[#B4B4BC] max-w-[42ch]">{description}</p>}
+        {description && <p className="mt-1 text-[14px] leading-6 text-soft max-w-[42ch]">{description}</p>}
       </div>
-      <div className="min-w-0 rounded-[16px] bg-[#111114] p-5 sm:p-6">{children}</div>
+      <div className="min-w-0 rounded-[16px] bg-surface p-5 sm:p-6">{children}</div>
     </section>
   );
 }

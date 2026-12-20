@@ -16,6 +16,7 @@ import { canUseSession } from "@/lib/auth/session-access";
 import { getSignedInClaims } from "@/lib/auth/supabase-server";
 import { buildSearchIntelView, validateSearchIntelView } from "@/lib/intelligence/search-intel";
 import { isStrategyPending } from "@/lib/intelligence/pending";
+import { contentPreviewOf } from "@/lib/intelligence/content-preview";
 import { humanizeMessage } from "@/lib/intelligence/humanize";
 import type { StatusResponse } from "@/lib/intelligence/types";
 
@@ -61,6 +62,7 @@ export async function GET(request: Request) {
     // Answers saved before the no-em-dash rule are cleaned on the way out.
     messages: signedIn ? (session.messages || []).map(humanizeMessage) : [],
     searchIntel,
+    contentPreview: signedIn && session.status === "ready" ? contentPreviewOf(session.marketIntelligence?.contentIntel) : undefined,
     locked: !signedIn && session.status === "ready",
     strategyPending: isStrategyPending(session.id),
     // The real error stays in the server log and the database; the browser gets a plain sentence.

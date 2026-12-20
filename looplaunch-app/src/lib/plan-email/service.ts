@@ -4,19 +4,20 @@
  */
 
 import { isDue, safeTimeZone, zonedParts } from "@/lib/calendar/agenda";
-import { accountEmail, emailSender, sendEmail } from "@/lib/email/brevo";
-import { getSession } from "@/lib/intelligence/store";
+import { groupBy, inBatches } from "@/lib/email/batches";
+import { accountEmails, emailSender, sendEmail } from "@/lib/email/brevo";
+import { getSession, preloadSessions } from "@/lib/intelligence/store";
 import { displayDomain } from "@/lib/intelligence/summary";
 import { getSiteUrl } from "@/lib/seo";
 import { writeGuides } from "./guides";
 import { DEFAULT_PLAN_HOUR, latestPlan, planEmailHtml, planEmailSubject, planEmailText, type PlanEmailData, type PlanEmailStatus } from "./plan";
 import {
-  claimPlanSend,
+  claimPlanSends,
   deletePlanEmail,
   findPlanEmail,
   listActivePlanEmails,
   recordPlanFailed,
-  recordPlanSent,
+  recordPlansSent,
   saveGuides,
   savePlanEmail,
   toStatus,
@@ -110,7 +111,7 @@ export async function startPlanEmails(
   }
 
   const done = saved.steps.length <= 1;
-  await recordPlanSent(user.id, { nextStep: 1, done, date: localDate(timeZone, now) });
+  await recordPlansSent([user.id], { nextStep: 1, done, date: localDate(timeZone, now) });
   return { ok: true, subscription: toStatus({ ...saved, nextStep: 1, status: done ? "done" : "active" }) };
 }
 
@@ -131,41 +132,66 @@ export interface PlanRunSummary {
   finished: number;
 }
 
-/** The morning send: each person whose hour has come in their time zone gets their next step, once a day. */
+/**
+ * The morning send: each person whose hour has come in their time zone gets their next step, once
+ * a day. People go a batch at a time (lib/email/batches.ts), so the number of queries grows with
+ * the batches, not with the people.
+ */
 export async function runPlanEmails(now = new Date()): Promise<PlanRunSummary> {
-  const plans = await listActivePlanEmails();
-  const summary: PlanRunSummary = { active: plans.length, due: 0, sent: 0, failed: 0, finished: 0 };
+  const people = await listActivePlanEmails();
+  const summary: PlanRunSummary = { active: people.length, due: 0, sent: 0, failed: 0, finished: 0 };
 
-  for (const plan of plans) {
-    const { due, date } = isDue({ timeZone: plan.timeZone, sendHour: plan.sendHour, lastSentOn: plan.lastSentOn, status: "active" }, now);
-    if (!due) continue;
-    summary.due++;
+  const due = people.flatMap((person) => {
+    const { due: isNow, date } = isDue({ ...person, status: "active" }, now);
+    return isNow ? [{ ...person, date }] : [];
+  });
+  summary.due = due.length;
 
-    if (plan.nextStep >= plan.steps.length) {
-      // Every step is out already (shouldn't happen, but never send past the end).
-      await recordPlanSent(plan.userId, { nextStep: plan.nextStep, done: true, date: plan.lastSentOn ?? date });
-      summary.finished++;
-      continue;
-    }
-    if (!(await claimPlanSend(plan.userId, date))) continue;
-
-    // Plans started before the day guides (or whose guides failed to write) get them now, once.
-    if (!plan.guides[plan.nextStep]) await addGuides(plan);
-
-    try {
-      const to = await accountEmail(plan.userId);
-      if (!to) throw new Error("The account has no email address.");
-      if (!(await sendStep(plan, plan.nextStep, to))) throw new Error("Email isn't set up on this server.");
-      const nextStep = plan.nextStep + 1;
-      const done = nextStep >= plan.steps.length;
-      await recordPlanSent(plan.userId, { nextStep, done, date });
-      summary.sent++;
-      if (done) summary.finished++;
-    } catch (error) {
-      console.error("[Plan email] Morning send failed for one person:", message(error));
-      await recordPlanFailed(plan.userId, message(error), plan.lastSentOn);
-      summary.failed++;
-    }
+  // Today's date depends on the time zone, so each batch is people who share it.
+  for (const batch of groupBy(due, (p) => p.date).flatMap((sameDay) => inBatches(sameDay))) {
+    await sendBatch(batch, batch[0].date, summary);
   }
   return summary;
+}
+
+async function sendBatch(batch: { userId: string; lastSentOn: string | null }[], date: string, summary: PlanRunSummary): Promise<void> {
+  const plans = await claimPlanSends(batch.map((p) => p.userId), date);
+  // Every step is out already (shouldn't happen, but never send past the end).
+  const over = plans.filter((plan) => plan.nextStep >= plan.steps.length);
+  const toSend = plans.filter((plan) => plan.nextStep < plan.steps.length);
+  const unguided = toSend.filter((plan) => !plan.guides[plan.nextStep]);
+
+  const [emails] = await Promise.all([accountEmails(toSend.map((plan) => plan.userId)), preloadSessions(unguided.map((plan) => plan.sessionId))]);
+  // Plans started before the day guides (or whose guides failed to write) get them now, once.
+  await Promise.all(unguided.map(addGuides));
+
+  const before = new Map(batch.map((p) => [p.userId, p.lastSentOn]));
+  const results = await Promise.all(
+    toSend.map(async (plan) => {
+      try {
+        const to = emails.get(plan.userId);
+        if (!to) throw new Error("The account has no email address.");
+        if (!(await sendStep(plan, plan.nextStep, to))) throw new Error("Email isn't set up on this server.");
+        return plan;
+      } catch (error) {
+        console.error("[Plan email] Morning send failed for one person:", message(error));
+        await recordPlanFailed(plan.userId, message(error), before.get(plan.userId) ?? null);
+        summary.failed++;
+        return null;
+      }
+    })
+  );
+  const sent = results.filter((plan) => plan !== null);
+  summary.sent += sent.length;
+
+  const recorded = [...sent.map((plan) => ({ plan, nextStep: plan.nextStep + 1 })), ...over.map((plan) => ({ plan, nextStep: plan.nextStep }))].map((r) => ({
+    ...r,
+    done: r.nextStep >= r.plan.steps.length,
+  }));
+  summary.finished += recorded.filter((r) => r.done).length;
+  await Promise.all(
+    groupBy(recorded, (r) => `${r.nextStep} ${r.done}`).map((same) =>
+      recordPlansSent(same.map((r) => r.plan.userId), { nextStep: same[0].nextStep, done: same[0].done, date })
+    )
+  );
 }

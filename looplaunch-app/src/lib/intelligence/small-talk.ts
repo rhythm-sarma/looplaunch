@@ -4,7 +4,7 @@
  * produced a whole set of video scripts nobody had asked for. No I/O: the ask route uses it.
  */
 
-import type { AnalysisSection } from "./types";
+import type { AskSection } from "./types";
 
 /** Acknowledgements, thanks and greetings, in English and the Hinglish founders type. */
 const SMALL_TALK =
@@ -26,17 +26,16 @@ export function isSmallTalk(text: string): boolean {
   return w.length <= 40 && SMALL_TALK.test(w);
 }
 
-const NEXT: Record<AnalysisSection, string> = {
+const NEXT: Record<AskSection, string> = {
   strategy: "Tick a day off when it's done, or ask me about any step and I'll go deeper.",
   content: "Pick a script to film first, or tell me what to change in one.",
-  mindmap: "Open any branch to read it in full, or ask me about one part of the plan.",
-  research: "Ask me about a buyer question, an ad or a competitor here and I'll tell you what it means for you.",
 };
 
 /** Loopy's short reply: what to do next on this tab, no model call. */
-export function smallTalkReply(text: string, section: AnalysisSection): string {
+export function smallTalkReply(text: string, section: AskSection, hasScripts = true): string {
   const w = words(text);
-  if (/^(hi|hello|hey|hii+|heyy+)\b/.test(w)) return `Hi! ${NEXT[section]}`;
-  if (/^(thanks|thank|thx|ty|tysm)\b/.test(w)) return `Happy to help. ${NEXT[section]}`;
-  return `Got it. ${NEXT[section]}`;
+  const next = section === "content" && !hasScripts ? "Slide to write your scripts, or ask me for content ideas." : NEXT[section];
+  if (/^(hi|hello|hey|hii+|heyy+)\b/.test(w)) return `Hi! ${next}`;
+  if (/^(thanks|thank|thx|ty|tysm)\b/.test(w)) return `Happy to help. ${next}`;
+  return `Got it. ${next}`;
 }

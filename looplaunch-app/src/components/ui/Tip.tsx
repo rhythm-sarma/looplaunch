@@ -15,7 +15,7 @@ interface TipProps {
  */
 export function Tip({ label, side = "top", children }: TipProps) {
   return (
-    <WarmTooltip content={label} side={side} size="sm" surfaceColor="#F4F4F5" inkColor="#09090B" radius={8} delay={350}>
+    <WarmTooltip content={label} side={side} size="sm" surfaceColor="var(--c-ink)" inkColor="var(--c-page)" radius={8} delay={350}>
       {children}
     </WarmTooltip>
   );

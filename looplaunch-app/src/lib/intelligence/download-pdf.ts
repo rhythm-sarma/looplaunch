@@ -3,6 +3,7 @@
  * from the analysis page so pdf-lib and the fonts cost nothing until someone asks for a PDF.
  */
 
+import { saveFile } from "@/lib/save-file";
 import { analysisPdfFileName, buildAnalysisPdf, type AnalysisPdfInput } from "./analysis-pdf";
 
 const ASSETS = {
@@ -25,14 +26,5 @@ export async function downloadAnalysisPdf(input: AnalysisPdfInput, label: string
     fetchBytes(ASSETS.logo).catch(() => undefined),
   ]);
   const bytes = await buildAnalysisPdf(input, { regular, semibold, logo });
-  const blob = new Blob([bytes.slice().buffer as ArrayBuffer], { type: "application/pdf" });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = analysisPdfFileName(input.companyName, label, input.createdAt);
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  // Some browsers read the file after click() returns
-  setTimeout(() => URL.revokeObjectURL(url), 30_000);
+  saveFile(bytes, analysisPdfFileName(input.companyName, label, input.createdAt), "application/pdf");
 }

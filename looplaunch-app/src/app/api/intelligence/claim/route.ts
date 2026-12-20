@@ -7,15 +7,15 @@
 
 import { NextResponse } from "next/server";
 import { rejectIfNoAccess } from "@/lib/auth/team-guard";
-import { getCurrentUser } from "@/lib/auth/supabase-server";
+import { getSignedInClaims } from "@/lib/auth/supabase-server";
 import { claimSession } from "@/lib/intelligence/store";
 
 export async function POST(request: Request) {
   const denied = await rejectIfNoAccess();
   if (denied) return denied;
 
-  const user = await getCurrentUser();
-  if (!user) {
+  const claims = await getSignedInClaims();
+  if (!claims) {
     return NextResponse.json({ error: "Log in to save this analysis" }, { status: 401 });
   }
 
@@ -24,7 +24,7 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "Missing sessionId" }, { status: 400 });
   }
 
-  const claimed = await claimSession(body.sessionId, user.id);
+  const claimed = await claimSession(body.sessionId, claims.userId);
   if (!claimed) {
     return NextResponse.json({ error: "Session not found or owned by someone else" }, { status: 404 });
   }

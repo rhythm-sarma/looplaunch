@@ -85,23 +85,23 @@ export function PitchDeckUpload({ value, onChange }: PitchDeckUploadProps) {
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: -6, scale: 0.98 }}
             transition={{ type: "spring", stiffness: 320, damping: 28 }}
-            className="flex items-center gap-3 rounded-2xl bg-[#141418] border border-[#8B5CF6]/50 px-4 py-3.5"
+            className="flex items-center gap-3 rounded-2xl bg-tile border border-violet/50 px-4 py-3.5"
           >
-            <span className="relative w-10 h-10 rounded-xl bg-[#8B5CF6]/15 flex items-center justify-center shrink-0">
-              <FileText className="w-5 h-5 text-[#C4B5FD]" aria-hidden="true" />
+            <span className="relative w-10 h-10 rounded-xl bg-violet/15 flex items-center justify-center shrink-0">
+              <FileText className="w-5 h-5 text-violet-soft" aria-hidden="true" />
               <motion.span
                 initial={{ scale: 0 }}
                 animate={{ scale: 1 }}
                 transition={{ type: "spring", stiffness: 500, damping: 18, delay: 0.12 }}
-                className="absolute -right-1 -bottom-1 w-4.5 h-4.5 rounded-full bg-[#8B5CF6] flex items-center justify-center"
+                className="absolute -right-1 -bottom-1 w-4.5 h-4.5 rounded-full bg-violet flex items-center justify-center"
                 aria-hidden="true"
               >
                 <Check className="w-3 h-3 text-white" strokeWidth={3} />
               </motion.span>
             </span>
             <span className="flex-1 min-w-0">
-              <span className="block text-[15px] font-medium text-[#F4F4F5] truncate">{value.fileName}</span>
-              <span className="block text-[13px] text-[#B4B4BC]">{pages}. Loopy will use it in your plan.</span>
+              <span className="block text-[15px] font-medium text-ink truncate">{value.fileName}</span>
+              <span className="block text-[13px] text-soft">{pages}. Loopy will use it in your plan.</span>
             </span>
             <button
               type="button"
@@ -110,7 +110,7 @@ export function PitchDeckUpload({ value, onChange }: PitchDeckUploadProps) {
                 setError("");
               }}
               aria-label={`Remove ${value.fileName}`}
-              className="w-9 h-9 rounded-full flex items-center justify-center text-[#B4B4BC] hover:text-white hover:bg-[#1C1C21] transition-colors cursor-pointer shrink-0"
+              className="w-9 h-9 rounded-full flex items-center justify-center text-soft hover:text-strong hover:bg-field transition-colors cursor-pointer shrink-0"
             >
               <X className="w-4 h-4" aria-hidden="true" />
             </button>
@@ -144,34 +144,34 @@ export function PitchDeckUpload({ value, onChange }: PitchDeckUploadProps) {
             transition={{ type: "spring", stiffness: 320, damping: 26 }}
             aria-describedby="pitch-deck-note"
             className={`w-full flex flex-col items-center justify-center gap-2 rounded-2xl border-2 border-dashed px-5 py-8 text-center transition-colors cursor-pointer disabled:cursor-progress ${
-              dragging ? "border-[#8B5CF6] bg-[#8B5CF6]/10" : error ? "border-error/60 bg-[#141418]" : "border-[#3F3F48] bg-[#141418] hover:border-[#8B5CF6]/70 hover:bg-[#17171C]"
+              dragging ? "border-violet bg-violet/10" : error ? "border-error/60 bg-tile" : "border-line-hover bg-tile hover:border-violet/70 hover:bg-raised"
             }`}
           >
             {reading ? (
               <>
-                <span className="w-6 h-6 border-2 border-[#C4B5FD] border-t-transparent rounded-full animate-spin" aria-hidden="true" />
-                <span className="text-[15px] font-medium text-[#F4F4F5]" aria-live="polite">
+                <span className="w-6 h-6 border-2 border-violet-soft border-t-transparent rounded-full animate-spin" aria-hidden="true" />
+                <span className="text-[15px] font-medium text-ink" aria-live="polite">
                   Reading your deck…
                 </span>
-                <span className="text-[13px] text-[#B4B4BC] max-w-full truncate">{reading}</span>
+                <span className="text-[13px] text-soft max-w-full truncate">{reading}</span>
               </>
             ) : (
               <>
                 <motion.span
                   animate={dragging ? { y: -3 } : { y: 0 }}
-                  className="w-11 h-11 rounded-full bg-[#1C1C21] flex items-center justify-center"
+                  className="w-11 h-11 rounded-full bg-field flex items-center justify-center"
                   aria-hidden="true"
                 >
-                  <Upload className="w-5 h-5 text-[#C4B5FD]" />
+                  <Upload className="w-5 h-5 text-violet-soft" />
                 </motion.span>
-                <span className="text-[15px] font-medium text-[#F4F4F5]">
+                <span className="text-[15px] font-medium text-ink">
                   {dragging ? "Drop it here" : (
                     <>
-                      Drop your deck here, or <span className="text-[#C4B5FD] underline underline-offset-4">choose a file</span>
+                      Drop your deck here, or <span className="text-violet-soft underline underline-offset-4">choose a file</span>
                     </>
                   )}
                 </span>
-                <span className="text-[13px] text-[#8B8B94]">PDF or PowerPoint (.pptx), up to {MAX_MB} MB</span>
+                <span className="text-[13px] text-muted">PDF or PowerPoint (.pptx), up to {MAX_MB} MB</span>
               </>
             )}
           </motion.button>
@@ -183,7 +183,7 @@ export function PitchDeckUpload({ value, onChange }: PitchDeckUploadProps) {
           {error}
         </p>
       )}
-      <p id="pitch-deck-note" className="mt-3 text-[13px] leading-relaxed text-[#8B8B94] pl-1">
+      <p id="pitch-deck-note" className="mt-3 text-[13px] leading-relaxed text-muted pl-1">
         We don&apos;t keep the file. Loopy saves a few key points from it with this analysis.
       </p>
     </div>

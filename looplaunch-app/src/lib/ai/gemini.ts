@@ -24,7 +24,6 @@ import {
   buildMarketAnalysisPrompt,
   buildDiagnosisPrompt,
   buildConversationalAdvisorPrompt,
-  isIndia,
   marketBrief,
 } from "./prompts";
 import type { QueryAnalysis } from "./query-classifier";
@@ -772,21 +771,30 @@ export interface VideoScriptsInput {
   strategy: string;
   /** The plan's days, so each script can be tied to the day it's filmed or posted */
   days: Array<{ day: string; title: string; task: string }>;
+  /** Scripts Loopy already gave the founder in chat (plan.ts chatScripts): the Content tab keeps those videos */
+  fromChat?: string;
+  /** Another week on top of the ones they have (content-weeks.ts) */
+  next?: {
+    week: number;
+    /** The week has no plan yet, so write its days too; `days` are then the weeks before it */
+    planWeek: boolean;
+    have: Array<{ title: string; hook: string }>;
+  };
 }
 
 /**
  * Ready-to-film short videos for a strategy, for the Content tab: 4 to 6, each with its hook,
- * opening shot, words, shots, on-screen text and call to action. One call, unchecked
- * (cleanScripts checks it); throws if the model is unavailable.
+ * opening shot, words, shots, on-screen text and call to action. For a next week, the week's plan
+ * comes with them. One call, unchecked (cleanScripts and cleanWeekDays check it); throws if the
+ * model is unavailable.
  */
 export async function writeVideoScripts(input: VideoScriptsInput): Promise<unknown> {
-  const model = getJsonModel(9000, 0.6);
+  const model = getJsonModel(input.next ? 11000 : 9000, 0.6);
   if (!model) throw new Error("GEMINI_API_KEY not configured");
 
-  const india = isIndia(input.market);
-  const formats = india ? '"Reel" (Instagram) or "Short" (YouTube); TikTok is banned in India, never suggest it' : '"Reel" (Instagram), "TikTok" or "Short" (YouTube)';
+  const prompt = `You are Loopy, the virtual CMO inside Loop Launch. The founder is following the strategy below and asked for ${input.next?.planWeek ? `the plan for week ${input.next.week}, with ready-to-film scripts for its short videos` : "ready-to-film scripts for its short videos"}. Write scripts they can shoot today on a phone, with no crew.
 
-  const prompt = `You are Loopy, the virtual CMO inside Loop Launch. The founder is following the strategy below and asked for ready-to-film scripts for its short videos. Write scripts they can shoot today on a phone, with no crew.
+Every video is an Instagram Reel. Where the strategy or a day asks for a YouTube Short or a TikTok, make it a Reel, and never name YouTube Shorts or TikTok in anything you write.
 
 ${aboutBusiness(input.company)}
 
@@ -796,11 +804,48 @@ The strategy:
 ${input.strategy.slice(0, 12000)}
 >>>
 
-The plan's days:
-${input.days.map((d, i) => `${i + 1}. ${d.day} (${d.title}): ${d.task}`).join("\n")}
+${
+    input.next?.planWeek
+      ? `What they had to do so far:\n${input.days.map((d) => `- ${d.day} (${d.title}): ${d.task}`).join("\n")}`
+      : `The plan's days:\n${input.days.map((d, i) => `${i + 1}. ${d.day} (${d.title}): ${d.task}`).join("\n")}`
+  }
 
-Write 4 to 6 scripts. Cover the videos the strategy and its days call for first, then add the ones that would sell best for this business. For each:
-- "format": ${formats}.
+${
+    input.fromChat?.trim()
+      ? `Loopy already gave the founder these scripts in chat, and they may have started filming them:
+<<<
+${input.fromChat.trim()}
+>>>
+Keep every one of those videos as the first scripts: the same idea, title, hook, words and call to action (tidy the words only where a field below asks for less). Fill in what they're missing, then add more only to reach 4 to 6.
+
+`
+      : ""
+  }${
+    input.next
+      ? `${
+          input.next.planWeek
+            ? `Write the plan for week ${input.next.week}, the 7 days after those, as "days": exactly 7, Monday to Sunday, one thing to do a day. Carry on from what they did: use what it built, go a step further towards the same goal and number, and never repeat a day. For each:
+- "title": 2 to 5 words, for a small calendar cell, like "Call five past buyers".
+- "task": what to do that day, one or two sentences, specific to this business, in the same voice as the days above.
+- "minutes": a whole number, how long it takes a founder.
+- "steps": 3 or 4 steps in order, each starting with a verb.
+- "why": one sentence on why the day matters.
+
+`
+            : ""
+        }${
+          input.next.have.length
+            ? `They already have these videos:
+<<<
+${input.next.have.map((s) => `- "${s.title}". Hook: ${s.hook}`).join("\n")}
+>>>
+`
+            : ""
+        }Write 4 to 6 new scripts for week ${input.next.week}.${
+          input.next.have.length ? " Never repeat or reword one of those videos. Build on them: the next question this buyer has, another proof, another product or angle, for the same goal." : ""
+        } Cover the videos ${input.next.planWeek ? `week ${input.next.week}'s days` : "the days above"} call for first.`
+      : "Write 4 to 6 scripts. Cover the videos the strategy and its days call for first, then add the ones that would sell best for this business."
+  } For each script:
 - "length": like "About 25 seconds" (15 to 45 seconds).
 - "title": what the video is, under 9 words.
 - "hook": the exact first words said or shown in the first 3 seconds, in quotes, written to stop the scroll for this buyer.
@@ -815,7 +860,7 @@ ${CAPTION_RULES.replace(/^/gm, "  ")}
 
 ${VOICE_RULES}
 
-Reply with JSON only: {"scripts": [{"format": "Reel", "length": "About 25 seconds", "title": "...", "hook": "...", "openingShot": "...", "say": "...", "film": "...", "onScreenText": "...", "cta": "...", "day": 2, "caption": {"firstLine": "...", "body": "...", "ask": "...", "hashtags": ["#..."], "searchTerms": ["..."]}}]}`;
+Reply with JSON only: {${input.next?.planWeek ? '"days": [{"title": "...", "task": "...", "minutes": 45, "steps": ["..."], "why": "..."}], ' : ""}"scripts": [{"length": "About 25 seconds", "title": "...", "hook": "...", "openingShot": "...", "say": "...", "film": "...", "onScreenText": "...", "cta": "...", "day": 2, "caption": {"firstLine": "...", "body": "...", "ask": "...", "hashtags": ["#..."], "searchTerms": ["..."]}}]}`;
 
   const raw = await withRetry("writeVideoScripts", async () => {
     const result = await model.generateContent(prompt);

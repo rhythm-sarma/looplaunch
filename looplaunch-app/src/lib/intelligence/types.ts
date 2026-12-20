@@ -407,6 +407,22 @@ export interface ContentIntel {
   limitations: string[];
 }
 
+/** A little of the content tools' saved results, for the Content tab's cards (content-preview.ts). */
+export interface ContentPreview {
+  term: string;
+  time?: {
+    window?: { start: number; end: number };
+    /** Only with a window: interest by hour of day */
+    hours?: number[];
+    months: Array<{ label: string; value: number }>;
+    peakMonths: string[];
+  };
+  videos: { count: number; thumbnails: string[] };
+  /** The first story */
+  news?: { title: string; source?: string; count: number };
+  keywords: { count: number; top: string[] };
+}
+
 export type ResearchStatus = "complete" | "partial" | "empty" | "unavailable";
 
 /** Facts about one research run, stored with the analysis and shown in Search Intel. */
@@ -514,8 +530,11 @@ export type PipelineStatus =
   | "ready"
   | "error";
 
-/** The tabs of an analysis. Follow-up questions are asked from one of them and listed under it. */
+/** The tabs of an analysis. */
 export type AnalysisSection = "strategy" | "content" | "mindmap" | "research";
+
+/** The two tabs where people can ask Loopy questions (since 2026-12-19; Research and the mind map only show things). */
+export type AskSection = Extract<AnalysisSection, "strategy" | "content">;
 
 /** One day of a plan, laid out for the Strategy tab. */
 export interface PlanDay {
@@ -598,11 +617,12 @@ export interface ProfileScore {
   scoredAt: string;
 }
 
+/** Where a script is on the Content tab's checklist: to film, editing, ready to post, posted. */
+export type ScriptStatus = "todo" | "editing" | "ready" | "posted";
+
 /** A ready-to-film short video for the Content tab. */
 export interface VideoScript {
   id: string;
-  /** "Reel", "Short", "TikTok" */
-  format: string;
   /** "About 25 seconds" */
   length: string;
   title: string;
@@ -620,6 +640,8 @@ export interface VideoScript {
   caption?: ScriptCaption;
   /** Other openings from the hook lab, once asked for */
   hookOptions?: HookOption[];
+  /** The founder's progress on it (the Content checklist); unset means "todo", to film */
+  status?: ScriptStatus;
 }
 
 export interface ChatMessage {
@@ -633,12 +655,14 @@ export interface ChatMessage {
   followUpQuestions?: string[];
   queryIntent?: string;
   researchStatus?: "success" | "no_results" | "failed" | "unconfigured";
-  /** The tab a follow-up was asked from. Untagged follow-ups (asked before the tabs) belong to Strategy. */
+  /** The tab a follow-up was asked from. Where it's listed now: plan.ts sectionOf. */
   section?: AnalysisSection;
   /** On a strategy answer: the strategy laid out for the tabs */
   plan?: StrategyPlan;
-  /** On a strategy answer: its scripts, once the founder has asked for them */
+  /** On a strategy answer: its scripts, once the founder has asked for them. On a Content answer with a `week`: that week's scripts */
   scripts?: VideoScript[];
+  /** On an answer that holds another week (content-weeks.ts): which one (2 comes after the plan's own), of which strategy, and its days when it has the plan */
+  week?: { n: number; strategyId: string; days?: PlanDay[] };
   /** On a strategy answer: the days ticked off (0 = Monday) */
   doneDays?: number[];
   /** On a strategy answer: the founder's Instagram profile, scored */
@@ -674,7 +698,7 @@ export interface StrategicQuestion {
   question: string;
   history?: { role: "user" | "assistant"; content: string }[];
   /** The tab the question was asked from (default: strategy) */
-  section?: AnalysisSection;
+  section?: AskSection;
 }
 
 export interface StrategicEvidence {
@@ -733,6 +757,8 @@ export interface StatusResponse {
   messages?: ChatMessage[];
   /** Search Intel for the sidebar, once the analysis is ready */
   searchIntel?: SearchIntelView;
+  /** What the Content tab's cards show, when the content tools have run already */
+  contentPreview?: ContentPreview;
   /** Signed out: the results exist but aren't sent until the visitor logs in */
   locked?: boolean;
   /** The first strategy is being written right now */

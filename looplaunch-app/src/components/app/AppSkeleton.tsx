@@ -14,18 +14,18 @@ export function AppSkeleton({
 }) {
   return (
     <PageTransition>
-    <div className="min-h-svh bg-[#09090B]" aria-busy="true" aria-label="Loading">
+    <div className="min-h-svh bg-page" aria-busy="true" aria-label="Loading">
       <AppNav profile={undefined} active={active} />
       <div className="mx-auto max-w-[1148px] px-4 sm:px-6 pt-10 sm:pt-14 animate-pulse">
-        <div className="h-8 w-56 rounded-lg bg-[#17171B]" />
-        <div className="mt-3 h-4 w-80 max-w-full rounded bg-[#131317]" />
+        <div className="h-8 w-56 rounded-lg bg-raised" />
+        <div className="mt-3 h-4 w-80 max-w-full rounded bg-tile" />
         <div className={`mt-8 grid gap-4 ${aside ? "lg:grid-cols-[1fr_340px]" : ""}`}>
           <div className="flex flex-col gap-3">
             {Array.from({ length: rows }, (_, i) => (
-              <div key={i} className="h-20 rounded-[20px] bg-[#111114]" />
+              <div key={i} className="h-20 rounded-[20px] bg-surface" />
             ))}
           </div>
-          {aside && <div className="hidden lg:block h-64 rounded-[20px] bg-[#111114]" />}
+          {aside && <div className="hidden lg:block h-64 rounded-[20px] bg-surface" />}
         </div>
       </div>
     </div>

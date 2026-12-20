@@ -87,6 +87,20 @@ export function stripDashes(text: string | undefined): string | undefined {
   return text.split("\n").map(stripLine).join("\n");
 }
 
+/**
+ * Markdown emphasis taken out of text the page shows as plain words: "**bold**", "*italic*", and
+ * the stray "*" an italic leaves when it closes against punctuation ('…automatically."*).', seen
+ * at the end of a Kuaster plan step on 2026-12-13). A "*" between two digits ("2*3") stays.
+ */
+export function stripMarks(text: string): string {
+  if (!text.includes("*") && !text.includes("__")) return text;
+  return text
+    .replace(/\*\*|__/g, "")
+    .replace(/(?<!\d)\*|\*(?!\d)/g, "")
+    .replace(/ {2,}/g, " ")
+    .trim();
+}
+
 /** A Loopy answer with the dashes taken out of everything the reader sees. */
 export function humanizeMessage(message: ChatMessage): ChatMessage {
   if (message.role !== "assistant") return message;

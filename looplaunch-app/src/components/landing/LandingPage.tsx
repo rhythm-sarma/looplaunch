@@ -111,6 +111,7 @@ function LandingLayout({ hero, onNavCta, sections, footer, navCtaLabel, navLinks
   return (
     <div
       ref={rootRef}
+      data-always-dark=""
       className={`ll font-sans min-h-svh flex flex-col selection:bg-white/10 selection:text-white`}
     >
       {/* The slow, smooth wheel scroll asked for on the landing page */}

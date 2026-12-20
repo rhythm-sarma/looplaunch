@@ -12,10 +12,11 @@
  */
 
 import { MIN_PLAN_STEPS, planDayLines } from "@/lib/plan-email/plan";
-import { stripDashes } from "./humanize";
+import { stripDashes, stripMarks } from "./humanize";
 import { cleanCaption } from "./instagram";
 import type { MindMapBranch, MindMapData, MindMapLeaf } from "./mind-map";
-import type { AnalysisSection, ChatMessage, PlanDay, StrategyPlan, VideoScript } from "./types";
+import { isContentQuestion, isContentRedirect } from "./strategy-chat";
+import type { AskSection, ChatMessage, HookOption, PlanDay, ScriptStatus, StrategyPlan, VideoScript } from "./types";
 
 // ─── The built-in strategy prompt ───
 
@@ -66,6 +67,7 @@ export function strategyAnswers(messages: ChatMessage[], skipId?: string | null)
     const message = messages[index];
     const asked = lastQuestionBefore(messages, index);
     if (asked && isBuiltInPrompt(asked.content)) continue; // a retired 14-day strategy
+    if (message.week) continue; // a later week of the strategy, not the strategy
     if (message.role === "assistant" && message.id !== skipId && planDayLines(message.content).length >= MIN_PLAN_STEPS) {
       return [{ index, message, label: "strategy" }];
     }
@@ -73,8 +75,14 @@ export function strategyAnswers(messages: ChatMessage[], skipId?: string | null)
   return [];
 }
 
-/** Follow-ups asked before the tabs existed belong to Strategy. */
-export const sectionOf = (message: ChatMessage): AnalysisSection => message.section ?? "strategy";
+/**
+ * The tab a question is listed under. Questions are asked on Strategy and Content only: the mind
+ * map (since 2026-12-13) and Research (since 2026-12-19) just show things. Follow-ups from before
+ * the tabs, and old mind map ones, belong to Strategy. An old Research question goes where it would
+ * be asked now: Content if it's about making content, else Strategy.
+ */
+export const sectionOf = (message: ChatMessage): AskSection =>
+  message.section === "content" || (message.section === "research" && message.role === "user" && isContentQuestion(message.content)) ? "content" : "strategy";
 
 export interface ThreadTurn {
   /** Undefined for an answer saved without its question */
@@ -83,7 +91,7 @@ export interface ThreadTurn {
   answer?: ChatMessage;
   /** Position of the turn's last message in the conversation */
   index: number;
-  section: AnalysisSection;
+  section: AskSection;
 }
 
 /**
@@ -114,20 +122,21 @@ export function conversationTurns(messages: ChatMessage[]): { turns: ThreadTurn[
 }
 
 /** One tab's questions and answers, oldest first. */
-export function sectionThread(messages: ChatMessage[], section: AnalysisSection): ThreadTurn[] {
+export function sectionThread(messages: ChatMessage[], section: AskSection): ThreadTurn[] {
   return conversationTurns(messages).turns.filter((turn) => turn.section === section);
 }
 
 /**
  * What Loopy sees as the conversation when a question comes from one tab: the strategies (with
  * the prompts that asked for them) and that tab's own questions and answers, in order. Questions
- * from the other tabs stay out, so each tab's answers build on its own thread.
+ * from the other tab stay out, so each tab's answers build on its own thread, and so do the ones
+ * Loopy only sent to the Content section: nothing was answered there.
  */
-export function historyFor(messages: ChatMessage[], section: AnalysisSection): ChatMessage[] {
+export function historyFor(messages: ChatMessage[], section: AskSection): ChatMessage[] {
   const { turns } = conversationTurns(messages);
   const elsewhere = new Set<string>();
   for (const turn of turns) {
-    if (turn.section === section) continue;
+    if (turn.section === section && !isContentRedirect(turn.answer)) continue;
     if (turn.question) elsewhere.add(turn.question.id);
     if (turn.answer) elsewhere.add(turn.answer.id);
   }
@@ -143,8 +152,9 @@ export const dayName = (day: string) => DAY_NAMES[day] ?? day;
 /** "MON" → "Mon" */
 export const dayShort = (day: string) => (DAY_NAMES[day] ?? day).slice(0, 3);
 
+/** One line of plain text: Loopy sometimes writes markdown inside its JSON, and the page shows the stars. */
 const oneLine = (value: unknown, max: number): string =>
-  typeof value === "string" ? stripDashes(value.replace(/\s+/g, " ").trim()).slice(0, max).trim() : "";
+  typeof value === "string" ? stripMarks(stripDashes(value.replace(/\s+/g, " ").trim())).slice(0, max).trim() : "";
 
 /** Keeps line breaks (a script reads better that way), tidies the rest. */
 const multiLine = (value: unknown, max: number): string =>
@@ -248,14 +258,30 @@ export function cleanPlan(raw: unknown, days: PlanDay[]): StrategyPlan | null {
   };
 }
 
+const WEEK = ["MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN"];
+
+/** The days of a later week, as Loopy wrote them with its scripts. Empty when they aren't a week's plan. */
+export function cleanWeekDays(raw: unknown): PlanDay[] {
+  const list = record(raw).days;
+  const days = (Array.isArray(list) ? list : []).slice(0, 7).map((item, i): PlanDay => {
+    const d = record(item);
+    const task = oneLine(d.task, 400);
+    const minutes = typeof d.minutes === "number" && d.minutes >= 5 && d.minutes <= 480 ? Math.round(d.minutes / 5) * 5 : undefined;
+    return { day: WEEK[i], task, title: oneLine(d.title, 48) || shortTitle(task), minutes, steps: lines(d.steps, 5, 280), why: oneLine(d.why, 300) || undefined };
+  });
+  return days.length >= MIN_PLAN_STEPS && days.every((d) => d.task) ? days : [];
+}
+
 const plain = (text: string) =>
-  text
-    .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
-    .replace(/\*\*|__|`/g, "")
-    .replace(/^\s*(?:[-*•]|\d+[.)])\s+/, "")
-    .replace(/^#+\s*/, "")
-    .replace(/\s+/g, " ")
-    .trim();
+  stripMarks(
+    text
+      .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
+      .replace(/`/g, "")
+      .replace(/^\s*(?:[-*•]|\d+[.)])\s+/, "")
+      .replace(/^#+\s*/, "")
+      .replace(/\s+/g, " ")
+      .trim()
+  );
 
 const HEADING = /^\s*(#{1,6})\s+(.*)$/;
 const LIST_ITEM = /^\s*(?:[-*•]|\d+[.)])\s+/;
@@ -374,7 +400,16 @@ function headedSections(text: string): StrategyPlan["sections"] {
   return sections.slice(0, 6);
 }
 
-/** The opening paragraph, when a strategy has one before its first heading. */
+/** Where to cut a text that runs past `max`: after its last break (a comma, a full stop) from `min` on, or else between two words. */
+function cutAt(text: string, max: number, min: number, breaks: RegExp): number {
+  if (text.length <= max) return text.length;
+  const head = text.slice(0, max + 1);
+  const stop = [...head.matchAll(breaks)].map((m) => m.index + 1).filter((i) => i >= min && i <= max).at(-1);
+  const space = head.lastIndexOf(" ");
+  return stop ?? (space > 0 ? space : max);
+}
+
+/** The opening paragraph, when a strategy has one before its first heading: its first sentence, then the rest. */
 function opening(text: string): StrategyPlan["bigIdea"] {
   const para: string[] = [];
   for (const raw of text.split(/\r?\n/)) {
@@ -385,9 +420,10 @@ function opening(text: string): StrategyPlan["bigIdea"] {
   const text1 = plain(para.join(" "));
   if (!text1) return undefined;
   const sentence = /^(.{20,160}?[.!?])(\s|$)/.exec(text1);
-  const line = sentence ? sentence[1] : text1.slice(0, 160);
+  // A first sentence too long for a headline stops at its last comma, and the rest of it follows as the detail.
+  const line = sentence ? sentence[1] : text1.slice(0, cutAt(text1, 160, 40, /[,;:](?=\s)/g));
   const detail = text1.slice(line.length).trim();
-  return { line, detail: detail ? detail.slice(0, 400) : undefined };
+  return { line, detail: detail.slice(0, cutAt(detail, 400, 120, /[.!?](?=\s)/g)) || undefined };
 }
 
 /** What the tabs can show from the strategy's text alone: before Loopy's plan arrives, or if it can't be written. */
@@ -403,8 +439,27 @@ export function planFromMarkdown(markdown: string): StrategyPlan {
   };
 }
 
+/**
+ * A saved plan with any markdown stars taken out of the words the tabs show as plain text. Plans
+ * saved before the cleaning (Kuaster's Monday ended in '…automatically."*).') read cleanly too.
+ * The strategy's sections are markdown on purpose and stay as they are.
+ */
+function tidyPlan(plan: StrategyPlan): StrategyPlan {
+  const t = (text: string) => stripMarks(text);
+  const opt = (text: string | undefined) => (text === undefined ? undefined : stripMarks(text));
+  return {
+    ...plan,
+    bigIdea: plan.bigIdea && { line: t(plan.bigIdea.line), detail: opt(plan.bigIdea.detail) },
+    northStar: plan.northStar && { metric: t(plan.northStar.metric), how: opt(plan.northStar.how) },
+    killSignal: plan.killSignal && { signal: t(plan.killSignal.signal), action: opt(plan.killSignal.action) },
+    days: plan.days.map((d) => ({ ...d, task: t(d.task), title: t(d.title), steps: d.steps.map(t), why: opt(d.why) })),
+    stop: plan.stop.map(t),
+    start: plan.start.map(t),
+  };
+}
+
 /** The plan to show for a strategy answer: Loopy's when written, else read from the text. */
-export const planOf = (message: ChatMessage): StrategyPlan => message.plan ?? planFromMarkdown(message.content);
+export const planOf = (message: ChatMessage): StrategyPlan => (message.plan ? tidyPlan(message.plan) : planFromMarkdown(message.content));
 
 /** The first day not yet ticked off (0 = Monday), or -1 when every day is done. */
 export function nextDayIndex(plan: StrategyPlan, done: number[] | undefined): number {
@@ -414,13 +469,12 @@ export function nextDayIndex(plan: StrategyPlan, done: number[] | undefined): nu
 
 // ─── Scripts ───
 
-function format(value: unknown): string {
-  const f = oneLine(value, 20).toLowerCase();
-  if (/short/.test(f)) return "Short";
-  if (/tik ?tok/.test(f)) return "TikTok";
-  if (/story/.test(f)) return "Story";
-  return "Reel";
-}
+/**
+ * Every script is an Instagram Reel (the founder, 2026-12-19: "remove the shorts from the content
+ * page, only reel is good"). Scripts saved before that can hold a `format` of "Short" or "TikTok":
+ * nothing reads it, so they show as Reels too, with their words as they were.
+ */
+export const SCRIPT_FORMAT = "Reel";
 
 /** Loopy's scripts, checked field by field; each needs a title, a hook and what to say. */
 export function cleanScripts(raw: unknown, dayCount: number): VideoScript[] {
@@ -436,13 +490,12 @@ export function cleanScripts(raw: unknown, dayCount: number): VideoScript[] {
     const day = typeof s.day === "number" && s.day >= 1 && s.day <= dayCount ? Math.round(s.day) : undefined;
     scripts.push({
       id: `s${scripts.length + 1}`,
-      format: format(s.format),
       length: oneLine(s.length, 30) || "About 30 seconds",
       title,
       hook,
       openingShot: oneLine(s.openingShot, 300),
-      say,
-      film: multiLine(s.film, 700),
+      say: stripMarks(say),
+      film: stripMarks(multiLine(s.film, 700)),
       onScreenText: oneLine(s.onScreenText, 120),
       cta: oneLine(s.cta, 160),
       day,
@@ -456,7 +509,7 @@ export function cleanScripts(raw: unknown, dayCount: number): VideoScript[] {
 /** One script as text, for the clipboard. */
 export function scriptText(s: VideoScript): string {
   return [
-    `${s.title} (${s.format}, ${s.length.toLowerCase()})`,
+    `${s.title} (${SCRIPT_FORMAT}, ${s.length.toLowerCase()})`,
     `Hook (first 3 seconds): ${s.hook}`,
     s.openingShot ? `On screen: ${s.openingShot}` : "",
     `What to say: ${s.say}`,
@@ -485,83 +538,239 @@ export function scriptDayLabels(scripts: VideoScript[], plan: StrategyPlan): Rec
   return labels;
 }
 
+// ─── The Content checklist ───
+
+/**
+ * Each script's progress, from the Content tab's checklist (added 2026-12-13 after the team
+ * showed a Notion content calendar): to film, editing, ready to post, posted. Saved on the
+ * script, so the mind map, the PDF and Loopy see the same progress.
+ */
+export const SCRIPT_STATUSES: readonly ScriptStatus[] = ["todo", "editing", "ready", "posted"];
+
+export const STATUS_LABEL: Record<ScriptStatus, string> = {
+  todo: "To film",
+  editing: "Editing",
+  ready: "Ready to post",
+  posted: "Posted",
+};
+
+export const statusOf = (s: VideoScript): ScriptStatus => s.status ?? "todo";
+
+/** A status sent by the page, or null when it isn't one. */
+export const cleanStatus = (value: unknown): ScriptStatus | null =>
+  SCRIPT_STATUSES.find((s) => s === value) ?? null;
+
+/** How many scripts are at each status. */
+export function statusCounts(scripts: VideoScript[]): Record<ScriptStatus, number> {
+  const counts: Record<ScriptStatus, number> = { todo: 0, editing: 0, ready: 0, posted: 0 };
+  for (const s of scripts) counts[statusOf(s)]++;
+  return counts;
+}
+
+/** "1 posted, 1 ready to post, 3 to film": the statuses in use, furthest along first. */
+export function statusSummary(scripts: VideoScript[]): string {
+  const counts = statusCounts(scripts);
+  return [...SCRIPT_STATUSES]
+    .reverse()
+    .filter((s) => counts[s] > 0)
+    .map((s) => `${counts[s]} ${STATUS_LABEL[s].toLowerCase()}`)
+    .join(", ");
+}
+
+const cap = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
+
+/** The script with its new status; "todo" clears the field, since unset already means it. */
+export const withStatus = (s: VideoScript, status: ScriptStatus): VideoScript => {
+  const { status: _old, ...rest } = s;
+  void _old;
+  return status === "todo" ? rest : { ...rest, status };
+};
+
+/** The parts of a script its hook lab changes */
+export type ScriptOpening = Pick<VideoScript, "hook" | "onScreenText" | "hookOptions">;
+
+/**
+ * The script opening with a hook from its hook lab, or null if there's no such hook. The old
+ * opening takes its place in the options, so it can always be swapped back. The page shows this
+ * at once and the server saves the same thing.
+ */
+export function swapHook<S extends ScriptOpening>(script: S, index: number): S | null {
+  const choice = script.hookOptions?.[index];
+  if (!choice) return null;
+  const previous: HookOption = { formula: "The opening before", hook: script.hook, onScreenText: script.onScreenText, why: "" };
+  return {
+    ...script,
+    hook: choice.hook,
+    onScreenText: choice.onScreenText || script.onScreenText,
+    hookOptions: script.hookOptions!.map((o, i) => (i === index ? previous : o)),
+  };
+}
+
+// ─── One set of scripts ───
+
+/**
+ * Scripts live in one place, the Content tab, so every tab talks about the same videos. On
+ * 2026-12-13 the team found Apple's Strategy tab showing 4 scripts Loopy wrote in chat and the
+ * Content tab 5 different ones. A request to write scripts from the Strategy tab gets a reply that
+ * points to the Content tab instead (strategy-chat.ts), and Loopy is told about the saved ones.
+ */
+
+const SCRIPT_FIELD = /\b(?:opening shot|what to say|on-screen text|what to film|call to action|voiceover)\b/gi;
+const SCRIPT_HEADING = /^\s*(?:#{1,4}\s*|\*\*\s*|[-*•]\s*\*\*\s*)?(?:script|video|reel|short)\s*#?\s*\d/gim;
+
+/** An answer that is a set of scripts written in chat (numbered "Script 1:" blocks with their parts). */
+export function isScriptSet(content: string): boolean {
+  return (content.match(SCRIPT_FIELD)?.length ?? 0) >= 5 && (content.match(SCRIPT_HEADING)?.length ?? 0) >= 1;
+}
+
+/**
+ * The scripts Loopy already wrote in chat for this analysis (before the Content tab had them), so
+ * the Content tab's scripts keep those videos instead of starting over. Empty when there are none.
+ */
+export function chatScripts(messages: ChatMessage[], max = 6000): string {
+  const { strategyIds } = conversationTurns(messages);
+  return messages
+    .filter((m) => m.role === "assistant" && !strategyIds.has(m.id) && isScriptSet(m.content))
+    .map((m) => stripDashes(m.content).trim())
+    .join("\n\n")
+    .slice(0, max);
+}
+
 // ─── Mind map ───
 
 const cut = (text: string, max: number) => (text.length <= max ? text : `${text.slice(0, max - 1).replace(/\s+\S*$/, "")}…`);
 
-function point(text: string, link?: MindMapLeaf["link"]): MindMapLeaf {
-  const label = cut(text, 64);
-  return { label, detail: label === text ? undefined : text, link };
-}
-
 /**
- * The plan as a mind map: the days, what to stop and start, the strategy's sections, the
- * scripts and what to track. Each point links to its place in the other tabs.
+ * The plan as a mind map, the way the founder's demo drew it (2026-12-08): the business in the
+ * middle; what the plan rests on to its left (the strategy's parts; stop, start and what to
+ * track); what to do to its right (the days and the scripts). Every point links to its place in
+ * the other tabs, and the map only shows what they hold: a day ticked off there is ticked here,
+ * a hook swapped on the Content tab is the hook here.
  */
-export function mindMapFromPlan(plan: StrategyPlan, scripts: VideoScript[] | undefined, root: string): MindMapData {
+export function mindMapFromPlan(plan: StrategyPlan, scripts: VideoScript[] | undefined, root: string, doneDays: number[] = []): MindMapData {
+  const done = new Set(doneDays);
+  const next = nextDayIndex(plan, doneDays);
   const branches: MindMapBranch[] = [];
-  if (plan.days.length) {
+
+  if (plan.sections.length) {
     branches.push({
-      label: `Your ${plan.days.length} days`,
+      side: "left",
+      kind: "strategy",
+      label: "Strategy",
+      detail: `What the ${plan.days.length || 7} days are built on: ${plan.sections.map((s) => s.title.toLowerCase()).join(", ")}.`,
+      leaves: plan.sections.map((s, i) => ({ kind: "part", label: s.title, detail: plain(s.body.replace(/\n+/g, " ")), link: { tab: "strategy", section: i } })),
+    });
+  }
+
+  const rules: MindMapLeaf[] = [];
+  if (plan.stop.length) rules.push({ kind: "stop", label: "Stop", title: "What to stop", list: plan.stop, link: { tab: "strategy", part: "stop-start" } });
+  if (plan.start.length) rules.push({ kind: "start", label: "Start", title: "What to start", list: plan.start, link: { tab: "strategy", part: "stop-start" } });
+  if (plan.northStar || plan.killSignal) {
+    rules.push({
+      kind: "track",
+      label: "Track and adjust",
+      title: "What to track",
+      list: [
+        plan.northStar ? `North Star: ${[plan.northStar.metric, plan.northStar.how].filter(Boolean).join(". ")}` : "",
+        plan.killSignal ? `Kill signal: ${[plan.killSignal.signal, plan.killSignal.action].filter(Boolean).join(". ")}` : "",
+      ].filter(Boolean),
+      link: { tab: "strategy", part: "track" },
+    });
+  }
+  if (rules.length) {
+    branches.push({ side: "left", kind: "rules", label: "Stop / Start", detail: "What to drop, what to begin, and the number that tells you it's working.", leaves: rules });
+  }
+
+  if (plan.days.length) {
+    const doneCount = plan.days.filter((_, i) => done.has(i)).length;
+    branches.push({
+      side: "right",
+      kind: "days",
+      label: `${plan.days.length}-day plan`,
+      detail: `${plan.days.length} short tasks, one a day. ${doneCount} of ${plan.days.length} done.`,
       leaves: plan.days.map((d, i) => ({
-        label: cut(`${dayShort(d.day)}: ${d.title}`, 64),
-        detail: [d.task, d.why].filter(Boolean).join(" "),
+        kind: "day",
+        label: `${dayShort(d.day)} · ${d.title}`,
+        title: `${dayName(d.day)}: ${d.title}`,
+        detail: d.task,
+        list: d.steps.length ? d.steps : undefined,
+        note: d.why ? `Why it matters: ${d.why}` : undefined,
+        done: done.has(i),
+        next: i === next,
         link: { tab: "strategy", day: i },
       })),
     });
   }
-  if (plan.stop.length) branches.push({ label: "Stop", leaves: plan.stop.map((s) => point(s)) });
-  if (plan.start.length) branches.push({ label: "Start", leaves: plan.start.map((s) => point(s)) });
-  if (plan.sections.length) {
-    branches.push({
-      label: "The strategy",
-      leaves: plan.sections.map((s, i) => ({ label: cut(s.title, 64), detail: cut(plain(s.body.replace(/\n+/g, " ")), 600), link: { tab: "strategy", section: i } })),
-    });
-  }
-  if (scripts?.length) {
-    branches.push({
-      label: "Scripts",
-      leaves: scripts.map((s) => ({ label: cut(s.title, 64), detail: [s.hook, s.openingShot].filter(Boolean).join(" "), link: { tab: "content", script: s.id } })),
-    });
-  }
-  const track: MindMapLeaf[] = [];
-  if (plan.northStar) track.push({ label: cut(`North Star: ${plan.northStar.metric}`, 64), detail: [plan.northStar.metric, plan.northStar.how].filter(Boolean).join(". ") });
-  if (plan.killSignal) track.push({ label: cut(`Kill signal: ${plan.killSignal.signal}`, 64), detail: [plan.killSignal.signal, plan.killSignal.action].filter(Boolean).join(". ") });
-  if (track.length) branches.push({ label: "What to track", leaves: track });
+
+  const dayLabels = scriptDayLabels(scripts ?? [], plan);
+  branches.push({
+    side: "right",
+    kind: "content",
+    label: "Content",
+    detail: scripts?.length
+      ? `${scripts.length} scripts, each with a hook, the words to say, the shots and a caption. ${cap(statusSummary(scripts))}.`
+      : "No scripts yet. Loopy writes 4 to 6 short videos for this plan on the Content tab.",
+    leaves: scripts?.length
+      ? scripts.map((s) => ({
+          kind: "script",
+          label: s.title,
+          meta: [SCRIPT_FORMAT, s.length, dayLabels[s.id], STATUS_LABEL[statusOf(s)]].filter(Boolean).join(" · "),
+          detail: `Hook: ${s.hook}`,
+          note: s.openingShot ? `Opening shot: ${s.openingShot}` : undefined,
+          done: statusOf(s) === "posted",
+          link: { tab: "content", script: s.id },
+        }))
+      : [{ kind: "write", label: "Write your scripts", detail: "Slide to write them on the Content tab. They show up here once they're written.", link: { tab: "content" } }],
+  });
 
   return {
     root: cut(root, 40),
     summary: plan.bigIdea ? [plan.bigIdea.line, plan.bigIdea.detail].filter(Boolean).join(" ") : undefined,
-    branches: branches.slice(0, 8).map((b) => ({ ...b, leaves: b.leaves.slice(0, 8) })),
+    branches,
   };
 }
 
 // ─── What a question's tab shows, for Loopy ───
 
-const TAB_NAMES: Record<AnalysisSection, string> = { strategy: "Strategy", content: "Content", mindmap: "Mind map", research: "Research" };
+/** The Strategy tab's own rule, for the questions strategy-chat.ts doesn't catch by itself. */
+const STRATEGY_ONLY = `This tab is for strategy only: positioning, buyers, pricing, competitors, channels, budget, offers and the order to do things in.
+- If the question is about making content (what to film, write, caption or post), don't answer it here. Reply with one short line, like: "You can ask me about that in the Content section." No ideas, no hooks, no script, and leave followUpQuestions empty.
+- If they ask for another week, or next week's plan, start the answer with a "## 7 DAYS" section (MON to SUN, one line a day, like the first one). Build on the week they have instead of repeating it.
+- followUpQuestions are only the big strategy decisions that come next (which buyers, what price, which competitor, what to bet on, what could go wrong). Never about content, scripts, reels, captions or posting, and never small tasks.`;
+
+/** The Content tab's own rule: its videos are all Reels. */
+const REELS_ONLY = `Every video here is an Instagram Reel. Video ideas and scripts you give are Reels: never suggest YouTube Shorts or TikToks, even when the plan mentions them.`;
+
+const NO_SCRIPTS = `No scripts are written yet. The whole set is written with the "Write my scripts" slider on the Content tab: if they ask for their scripts, tell them to slide it instead of writing the set in this answer.`;
+
+/** The saved scripts in a line each, for a question asked on the Strategy tab. */
+function scriptsBrief(strategy: ChatMessage, plan: StrategyPlan): string {
+  const scripts = strategy.scripts ?? [];
+  if (!scripts.length) return NO_SCRIPTS;
+  const labels = scriptDayLabels(scripts, plan);
+  return `Their scripts, on the Content tab (the only scripts they have: talk about these by title and hook, and never write a different set in this answer):\n${scripts
+    .map((s) => `- "${s.title}" (${SCRIPT_FORMAT}${labels[s.id] ? `, ${labels[s.id]}` : ""}, ${STATUS_LABEL[statusOf(s)].toLowerCase()}). Hook: ${s.hook}`)
+    .join("\n")}`;
+}
 
 /**
  * A short description of the tab a question comes from and what's on it, so Loopy answers about
- * that: the plan and the days done (Strategy, Mind map), the scripts (Content), the search research.
+ * that: the plan and the days done (Strategy), or the scripts and the plan behind them (Content).
  */
-export function sectionContextFor(section: AnalysisSection, strategy: ChatMessage | undefined, label = "strategy"): string {
-  const tab = `The founder is on the ${TAB_NAMES[section]} tab of their analysis page.`;
-  if (section === "research") {
-    return `${tab} It shows the search research: what their buyers ask Google, the ads running in their market, and the competitors found. Ground the answer in that research.`;
-  }
-  if (!strategy) return tab;
+export function sectionContextFor(section: AskSection, strategy: ChatMessage | undefined, label = "strategy"): string {
+  const tab = `The founder is on the ${section === "content" ? "Content" : "Strategy"} tab of their analysis page.`;
+  if (!strategy) return section === "strategy" ? `${tab}\n${STRATEGY_ONLY}` : tab;
   const plan = planOf(strategy);
-  const done = new Set(strategy.doneDays ?? []);
-  const days = plan.days.map((d, i) => `- ${dayShort(d.day)}${done.has(i) ? " (done)" : ""}: ${d.title}. ${d.task}`).join("\n");
+  const scripts = strategy.scripts ?? [];
 
-  if (section === "content") {
-    const scripts = strategy.scripts ?? [];
-    if (!scripts.length) return `${tab} No scripts have been written for their ${label} yet.`;
-    return `${tab} It shows the ${scripts.length} ready-to-film scripts written for their ${label}:\n${scripts
-      .map((s) => `- "${s.title}" (${s.format}, ${s.length.toLowerCase()}${s.day ? `, day ${s.day}` : ""}). Hook: ${s.hook} Say: ${cut(s.say.replace(/\n+/g, " "), 280)} Call to action: ${s.cta}`)
+  if (section === "content" && scripts.length) {
+    return `${tab} ${REELS_ONLY} It shows the ${scripts.length} ready-to-film scripts written for their ${label}. These are their scripts: when they ask to change one, rewrite that one (keep its title so they can find it), and only write new ones when they ask for more:\n${scripts
+      .map((s) => `- "${s.title}" (${SCRIPT_FORMAT}, ${s.length.toLowerCase()}${s.day ? `, day ${s.day}` : ""}, ${STATUS_LABEL[statusOf(s)].toLowerCase()}). Hook: ${s.hook} Say: ${cut(s.say.replace(/\n+/g, " "), 280)} Call to action: ${s.cta}`)
       .join("\n")}`;
   }
 
+  const done = new Set(strategy.doneDays ?? []);
+  const days = plan.days.map((d, i) => `- ${dayShort(d.day)}${done.has(i) ? " (done)" : ""}: ${d.title}. ${d.task}`).join("\n");
   const outline = [
     plan.bigIdea ? `Big idea: ${plan.bigIdea.line}` : "",
     plan.northStar ? `North Star: ${plan.northStar.metric}` : "",
@@ -569,9 +778,11 @@ export function sectionContextFor(section: AnalysisSection, strategy: ChatMessag
     days ? `The days:\n${days}` : "",
     plan.stop.length ? `Stop: ${plan.stop.join("; ")}` : "",
     plan.start.length ? `Start: ${plan.start.join("; ")}` : "",
+    section === "strategy" ? scriptsBrief(strategy, plan) : "",
   ]
     .filter(Boolean)
     .join("\n");
-  const what = section === "mindmap" ? `It shows their ${label} as a mind map` : `It shows their ${label} as a plan they work through day by day`;
-  return `${tab} ${what}:\n${outline}`;
+  return section === "content"
+    ? `${tab} It's where they make the content for their ${label}. ${REELS_ONLY} ${NO_SCRIPTS} Anything else about content (ideas, hooks, captions, when to post) you answer here, for this plan:\n${outline}`
+    : `${tab} It shows their ${label} as a plan they work through day by day:\n${outline}\n\n${STRATEGY_ONLY}`;
 }

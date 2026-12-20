@@ -34,7 +34,7 @@ export function LockedResults({ companyName, counts, onLogIn }: LockedResultsPro
       <h1 id="locked-title" className="mt-5 text-[26px] font-semibold leading-tight tracking-[-0.02em] sm:text-[32px] [text-wrap:balance]">
         Your analysis of {companyName} is ready
       </h1>
-      <p className="mt-3 max-w-[46ch] text-[16px] leading-relaxed text-[#B4B4BC]">
+      <p className="mt-3 max-w-[46ch] text-[16px] leading-relaxed text-soft">
         Log in to see your 7-day strategy, the competitors Loopy found, and what your buyers ask Google.
       </p>
 
@@ -46,10 +46,10 @@ export function LockedResults({ companyName, counts, onLogIn }: LockedResultsPro
               initial={{ opacity: 0, y: 8 }}
               animate={{ opacity: 1, y: 0 }}
               transition={{ delay: 0.15 + i * 0.08, duration: 0.35 }}
-              className="rounded-2xl bg-[#111114] px-3 py-4"
+              className="rounded-xl bg-surface px-3 py-4"
             >
               <span className="block text-[28px] font-semibold tabular-nums leading-none">{f.n}</span>
-              <span className="mt-1.5 block text-[13px] text-[#B4B4BC]">{f.label}</span>
+              <span className="mt-1.5 block text-[13px] text-soft">{f.label}</span>
             </motion.li>
           ))}
         </ul>

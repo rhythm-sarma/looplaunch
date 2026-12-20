@@ -8,14 +8,16 @@ import { openHref, statusText, timeAgo } from "@/components/app/AnalysisRow";
 import { PipelineStrip } from "./PipelineStrip";
 import { displayDomain, type SessionSummary } from "@/lib/intelligence/summary";
 
-/** The tiles take the app's flat surfaces instead of the component's own gradient and rim. */
+/** The tiles take the app's flat surfaces and words instead of the component's own (dark-only) gradient, rim and near-white ink. */
 const FLAT_TILES = {
-  "--al-tile": "#1C1C21",
+  "--al-tile": "var(--c-field)",
+  "--al-ink": "var(--c-ink)",
+  "--al-muted": "var(--c-muted)",
   "--al-tile-shadow": "none",
   "--al-tile-edge": "transparent",
   "--al-tile-highlight": "transparent",
-  "--al-hover": "brightness(1.18)",
-  "--al-active": "brightness(1.18)",
+  "--al-hover": "brightness(var(--c-lift))",
+  "--al-active": "brightness(var(--c-lift))",
 } as CSSProperties;
 
 /**
@@ -36,7 +38,7 @@ export function RecentAnalysesList({ sessions }: { sessions: SessionSummary[] })
           <span className="grid w-full grid-cols-1 sm:grid-cols-[minmax(0,1fr)_120px_120px] items-center gap-x-4 py-0.5 sm:py-0">
             <span className="min-w-0">
               <span className="block text-[14px] font-medium truncate">{s.companyName}</span>
-              <span className="block text-[12px] text-[#8B8B94] truncate">
+              <span className="block text-[12px] text-muted truncate">
                 {[displayDomain(s.website), s.industry].filter(Boolean).join(" · ")}
               </span>
             </span>
@@ -48,7 +50,7 @@ export function RecentAnalysesList({ sessions }: { sessions: SessionSummary[] })
                 <AnalysisStatusMark status={s.status} delay={300 + index * 90} />
                 {st.label}
               </span>
-              <span className="sm:block text-[12px] text-[#8B8B94] tabular-nums">{timeAgo(s.updatedAt)}</span>
+              <span className="sm:block text-[12px] text-muted tabular-nums">{timeAgo(s.updatedAt)}</span>
             </span>
           </span>
         );
@@ -63,7 +65,7 @@ export function RecentAnalysesList({ sessions }: { sessions: SessionSummary[] })
       gap={8}
       width="100%"
       maxHeight="none"
-      accentColor="#8B5CF6"
+      accentColor="var(--c-violet)"
       style={FLAT_TILES}
       itemClassName="min-h-[63px] !px-4"
     />

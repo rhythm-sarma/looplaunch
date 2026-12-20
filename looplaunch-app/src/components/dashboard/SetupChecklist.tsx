@@ -32,8 +32,8 @@ export function SetupChecklist({ steps }: { steps: SetupStep[] }) {
             boxSize={20}
             boxRadius={999}
             fontSize={14}
-            color="#F4F4F5"
-            fillColor="#8B5CF6"
+            color="var(--c-ink)"
+            fillColor="var(--c-violet)"
             checkColor="#FFFFFF"
             doneOpacity={0.55}
             strike="left"

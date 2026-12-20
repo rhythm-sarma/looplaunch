@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { motion, AnimatePresence, useReducedMotion } from "motion/react";
 import { RotateCcw } from "lucide-react";
-import { LOOPY_SRC } from "./LoopyMascot";
+import loopy from "./loopy-720.webp";
 
 /**
  * A drag-or-tap jigsaw of Loopy shown while the AI is working.
@@ -188,7 +188,7 @@ export function LoopyPuzzle({ messages = DEFAULT_MESSAGES, className = "" }: Loo
             top: layout.boardY,
             width: layout.board,
             height: layout.board,
-            outline: solved ? "1px solid transparent" : "1px dashed #3F3F46",
+            outline: solved ? "1px solid transparent" : "1px dashed var(--c-line-hover)",
             outlineOffset: 6,
           }}
           animate={solved && !reduce ? { rotate: [0, -4, 3, -1.5, 0], scale: [1, 1.04, 1.04, 1, 1] } : undefined}
@@ -196,7 +196,7 @@ export function LoopyPuzzle({ messages = DEFAULT_MESSAGES, className = "" }: Loo
         >
           <div
             className="absolute inset-0 rounded-xl opacity-[0.07] grayscale"
-            style={{ backgroundImage: `url(${LOOPY_SRC})`, backgroundSize: "100% 100%" }}
+            style={{ backgroundImage: `url(${loopy.src})`, backgroundSize: "100% 100%" }}
           />
           {solved && <div className="absolute -inset-3 rounded-2xl bg-[#FF4FB4]/20 blur-2xl -z-10" />}
         </motion.div>
@@ -220,7 +220,7 @@ export function LoopyPuzzle({ messages = DEFAULT_MESSAGES, className = "" }: Loo
                 // Keyboard activation (detail === 0) places the piece.
                 if (e.detail === 0 && !pc.placed) placePiece(pc.id);
               }}
-              className={`absolute left-0 top-0 focus-visible:outline-2 focus-visible:outline-[#F4F4F5] ${
+              className={`absolute left-0 top-0 focus-visible:outline-2 focus-visible:outline-ink ${
                 pc.placed ? "cursor-default" : isDragging ? "cursor-grabbing z-20" : "cursor-grab z-10"
               }`}
               style={{
@@ -228,12 +228,12 @@ export function LoopyPuzzle({ messages = DEFAULT_MESSAGES, className = "" }: Loo
                 height: p,
                 transform: `translate(${x}px, ${y}px) rotate(${pc.r}deg) scale(${isDragging ? 1.06 : 1})`,
                 transition: isDragging || reduce ? "none" : "transform .45s cubic-bezier(.34,1.56,.64,1), filter .3s",
-                backgroundImage: `url(${LOOPY_SRC})`,
+                backgroundImage: `url(${loopy.src})`,
                 backgroundSize: `${layout.board}px ${layout.board}px`,
                 backgroundPosition: `${-(pc.id % GRID) * p}px ${-Math.floor(pc.id / GRID) * p}px`,
                 borderRadius: pc.placed ? 0 : 6,
                 filter: pc.placed ? "none" : "grayscale(0.85) brightness(0.9)",
-                boxShadow: pc.placed ? "none" : isDragging ? "0 10px 24px rgba(0,0,0,.55)" : "0 0 0 1px #27272A",
+                boxShadow: pc.placed ? "none" : isDragging ? "0 10px 24px rgb(0 0 0 / calc(.55 * var(--c-shade)))" : "0 0 0 1px var(--c-line)",
               }}
             />
           );
@@ -251,11 +251,11 @@ export function LoopyPuzzle({ messages = DEFAULT_MESSAGES, className = "" }: Loo
               exit={{ opacity: 0 }}
               className="flex items-center gap-3"
             >
-              <span className="text-sm font-medium text-[#F4F4F5]">There he is! Loopy is still working on it.</span>
+              <span className="text-sm font-medium text-ink">There he is! Loopy is still working on it.</span>
               <button
                 type="button"
                 onClick={replay}
-                className="inline-flex items-center gap-1 text-xs text-[#A1A1AA] hover:text-[#F4F4F5] border border-[#27272A] hover:border-[#3F3F46] rounded-full px-2.5 py-1 transition-colors cursor-pointer"
+                className="inline-flex items-center gap-1 text-xs text-quiet hover:text-ink border border-line hover:border-line-hover rounded-full px-2.5 py-1 transition-colors cursor-pointer"
               >
                 <RotateCcw className="w-3 h-3" />
                 Play again
@@ -267,7 +267,7 @@ export function LoopyPuzzle({ messages = DEFAULT_MESSAGES, className = "" }: Loo
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
               exit={{ opacity: 0 }}
-              className="text-xs text-[#A1A1AA]"
+              className="text-xs text-quiet"
             >
               {placedCount === 0 ? "Drag or tap the pieces to build Loopy while you wait." : `${placedCount} of ${PIECES} pieces`}
             </motion.p>
@@ -280,7 +280,7 @@ export function LoopyPuzzle({ messages = DEFAULT_MESSAGES, className = "" }: Loo
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: -4 }}
             transition={{ duration: 0.25 }}
-            className="text-[13px] text-[#8B8B94]"
+            className="text-[13px] text-muted"
             aria-live="polite"
           >
             {messages[msgIdx % messages.length]}

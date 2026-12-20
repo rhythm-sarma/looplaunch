@@ -56,9 +56,9 @@
   <text x="170" y="303" text-anchor="middle" font-size="8.5" fill="#666">Web Search &amp;</text>
   <text x="170" y="314" text-anchor="middle" font-size="8.5" fill="#666">Research</text>
 
-  <!-- Crawl4AI -->
+  <!-- Website crawler -->
   <rect x="256" y="268" width="148" height="56" rx="3" fill="#f3f4f6" stroke="#9ca3af" stroke-width="1"/>
-  <text x="330" y="289" text-anchor="middle" font-size="11" font-weight="bold" fill="#1a1a1a">Crawl4AI</text>
+  <text x="330" y="289" text-anchor="middle" font-size="11" font-weight="bold" fill="#1a1a1a">Website Reader</text>
   <text x="330" y="303" text-anchor="middle" font-size="8.5" fill="#666">Website Crawling</text>
   <text x="330" y="314" text-anchor="middle" font-size="8.5" fill="#666">&amp; Content Extraction</text>
 

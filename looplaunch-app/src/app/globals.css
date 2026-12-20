@@ -8,23 +8,192 @@
   }
 }
 
+/* ─── Colours: dark mode, and light mode below ───
+   Every app colour has a name with a value in each. Use them as classes (bg-surface, text-muted,
+   border-line) or as var(--c-surface), never as a hex, or light mode won't reach them. */
+:root {
+  color-scheme: dark;
+  /* Surfaces, from the page up */
+  --c-page: #09090B;
+  --c-well: #09090B;
+  --c-canvas: #0C0C0F;
+  --c-surface: #111114;
+  --c-tile: #141418;
+  --c-raised: #17171B;
+  --c-field: #1C1C21;
+  --c-hair: #1F1F24;
+  --c-hover: #232329;
+  --c-hover-strong: #2A2A30;
+  --c-thumb: #2A2A30;
+  /* Lines */
+  --c-edge: #1C1C21;
+  --c-edge-strong: #232329;
+  --c-line: #27272A;
+  --c-line-strong: #2E2E35;
+  --c-line-hover: #3F3F48;
+  /* Words, quietest first */
+  --c-faint: #52525B;
+  --c-dim: #71717A;
+  --c-muted: #8B8B94;
+  --c-quiet: #A1A1AA;
+  --c-soft: #B4B4BC;
+  --c-body: #D4D4D8;
+  --c-near: #E4E4E7;
+  --c-ink: #F4F4F5;
+  --c-strong: #FFFFFF;
+  /* Brand purple */
+  --c-violet: #8B5CF6;
+  --c-violet-mid: #A78BFA;
+  --c-violet-soft: #C4B5FD;
+  /* States */
+  --c-danger: #F87171;
+  --c-danger-soft: #FCA5A5;
+  --c-danger-line: #7F1D1D;
+  --c-danger-bg: #2A1215;
+  --c-ok: #34D399;
+  --c-on-ok: #04210F;
+  --c-go: #4ADE80;
+  --c-go-soft: #86EFAC;
+  --c-sky: #93C5FD;
+  /* The analysis page (plan-look.ts): mark for words and icons, tint for areas, line for drawn things */
+  --c-purple-mark: #C9B3F7;
+  --c-blue-mark: #9CC3EA;
+  --c-red-mark: #EBA094;
+  --c-green-mark: #8FCFA6;
+  --c-pink-mark: #E6A9CB;
+  --c-purple-tint: #271C3B;
+  --c-blue-tint: #17232F;
+  --c-red-tint: #301C1A;
+  --c-green-tint: #18281F;
+  --c-pink-tint: #2B1A25;
+  --c-purple-line: #9A78E8;
+  --c-blue-line: #4F9BDD;
+  --c-red-line: #D6504C;
+  --c-green-line: #43A876;
+  --c-pink-line: #C96BA4;
+  /* Small parts of those */
+  --c-purple-bar: #C9B3F7;
+  --c-purple-rest: #54427F;
+  --c-purple-skel: #3C2E5A;
+  --c-green-hover: #213629;
+  --c-green-fill: #24513A;
+  --c-on-heart: #FFFFFF;
+  /* Behind dialogs, and how strong shadows are */
+  --c-scrim: rgb(0 0 0 / 0.75);
+  --c-scrim-soft: rgb(0 0 0 / 0.6);
+  --c-shade: 1;
+  /* How far the choice you're not on fades back: paler reads as switched off on white */
+  --c-idle: 0.7;
+  --c-count: 0;
+  /* A row under the pointer: lighter on dark, a touch darker on white */
+  --c-lift: 1.18;
+  --c-slide: 45%;
+  --c-nav: color-mix(in srgb, var(--c-quiet) 64%, transparent);
+}
+
+/* Light mode. The public site (landing, blog, about, legal) keeps its own dark look: those pages carry
+   data-always-dark. The choice is made in lib/theme.ts. */
+:root[data-theme="light"]:not(:has([data-always-dark])) {
+  color-scheme: light;
+  /* Surfaces, from the page up */
+  --c-page: #F5F5F7;
+  --c-well: #E8E8ED;
+  --c-canvas: #FBFBFC;
+  --c-surface: #FFFFFF;
+  --c-tile: #FFFFFF;
+  --c-raised: #F5F5F7;
+  --c-field: #EFEFF3;
+  --c-hair: #E6E6EB;
+  --c-hover: #E5E5EB;
+  --c-hover-strong: #DBDBE3;
+  --c-thumb: #FFFFFF;
+  /* Lines */
+  --c-edge: #E3E3E9;
+  --c-edge-strong: #DEDEE5;
+  --c-line: #DDDDE4;
+  --c-line-strong: #D2D2DB;
+  --c-line-hover: #B4B4C0;
+  /* Words, quietest first */
+  --c-faint: #9C9CA8;
+  --c-dim: #676771;
+  --c-muted: #62626C;
+  --c-quiet: #5A5A64;
+  --c-soft: #4E4E58;
+  --c-body: #33333B;
+  --c-near: #25252B;
+  --c-ink: #17171B;
+  --c-strong: #000000;
+  /* Brand purple */
+  --c-violet: #7C3AED;
+  --c-violet-mid: #6D28D9;
+  --c-violet-soft: #6D28D9;
+  /* States */
+  --c-danger: #B92E26;
+  --c-danger-soft: #A82A22;
+  --c-danger-line: #E3A09A;
+  --c-danger-bg: #FBE6E3;
+  --c-ok: #08704D;
+  --c-on-ok: #FFFFFF;
+  --c-go: #1B8F4E;
+  --c-go-soft: #12683A;
+  --c-sky: #1D5FA8;
+  /* The analysis page (plan-look.ts): mark for words and icons, tint for areas, line for drawn things */
+  --c-purple-mark: #66399F;
+  --c-blue-mark: #1F5C99;
+  --c-red-mark: #A3382D;
+  --c-green-mark: #1C673E;
+  --c-pink-mark: #943369;
+  --c-purple-tint: #F2EAFC;
+  --c-blue-tint: #E5EFFA;
+  --c-red-tint: #FBE8E5;
+  --c-green-tint: #E2F3E8;
+  --c-pink-tint: #FAE7F1;
+  --c-purple-line: #8757D0;
+  --c-blue-line: #2F7FC4;
+  --c-red-line: #B8332E;
+  --c-green-line: #2B8F5F;
+  --c-pink-line: #BD5494;
+  /* Small parts of those */
+  --c-purple-bar: #8757D0;
+  --c-purple-rest: #D6C2F1;
+  --c-purple-skel: #E3D6F6;
+  --c-green-hover: #D2EBDB;
+  --c-green-fill: #B4DFC5;
+  --c-on-heart: #3A0D27;
+  --c-scrim: rgb(23 23 27 / 0.45);
+  --c-scrim-soft: rgb(23 23 27 / 0.35);
+  --c-shade: 0.28;
+  --c-lift: 0.97;
+  --c-idle: 1;
+  --c-count: 0.85;
+  --c-slide: 68%;
+  --c-nav: var(--c-quiet);
+  --accent-green: var(--c-ok);
+  --error: var(--c-danger);
+}
+
+/* The logo is white on clear: flipped, with its white middle melting into the page */
+:root[data-theme="light"]:not(:has([data-always-dark])) .ll-logo {
+  filter: invert(1);
+  mix-blend-mode: multiply;
+}
+
 /* ─── Design Tokens (Strict Loop Launch Palette) ─── */
 :root {
-  --bg-primary: #09090B;
-  --bg-surface: #111114;
-  --bg-elevated: #17171B;
-  --bg-hover: #1F1F24;
-  --border-subtle: #27272A;
-  --border-focus: #3F3F46;
-  --border-hover: #3F3F46;
-  --text-primary: #F4F4F5;
-  --text-secondary: #A1A1AA;
-  --text-tertiary: #71717A;
-  --text-placeholder: #52525B;
+  --bg-primary: var(--c-page);
+  --bg-surface: var(--c-surface);
+  --bg-elevated: var(--c-raised);
+  --bg-hover: var(--c-hair);
+  --border-subtle: var(--c-line);
+  --border-focus: var(--c-line-hover);
+  --border-hover: var(--c-line-hover);
+  --text-primary: var(--c-ink);
+  --text-secondary: var(--c-quiet);
+  --text-tertiary: var(--c-dim);
+  --text-placeholder: var(--c-faint);
 
   /* Semantic Accents */
-  --accent-purple: #8B5CF6;       /* The brand purple: plan progress, ticks and related actions */
-  --accent-yellow: #FACC15;       /* 7-day sprint and related actions */
+  --accent-purple: var(--c-violet);       /* The brand purple: plan progress, ticks and related actions */
   --accent-green: #10B981;        /* Intelligence-ready and active indicators */
   --error: #EF4444;
 
@@ -33,6 +202,66 @@
 }
 
 @theme inline {
+  --color-page: var(--c-page);
+  --color-well: var(--c-well);
+  --color-canvas: var(--c-canvas);
+  --color-surface: var(--c-surface);
+  --color-tile: var(--c-tile);
+  --color-raised: var(--c-raised);
+  --color-field: var(--c-field);
+  --color-hair: var(--c-hair);
+  --color-hover: var(--c-hover);
+  --color-hover-strong: var(--c-hover-strong);
+  --color-thumb: var(--c-thumb);
+  --color-edge: var(--c-edge);
+  --color-edge-strong: var(--c-edge-strong);
+  --color-line: var(--c-line);
+  --color-line-strong: var(--c-line-strong);
+  --color-line-hover: var(--c-line-hover);
+  --color-faint: var(--c-faint);
+  --color-dim: var(--c-dim);
+  --color-muted: var(--c-muted);
+  --color-quiet: var(--c-quiet);
+  --color-soft: var(--c-soft);
+  --color-body: var(--c-body);
+  --color-near: var(--c-near);
+  --color-ink: var(--c-ink);
+  --color-strong: var(--c-strong);
+  --color-violet: var(--c-violet);
+  --color-violet-mid: var(--c-violet-mid);
+  --color-violet-soft: var(--c-violet-soft);
+  --color-danger: var(--c-danger);
+  --color-danger-soft: var(--c-danger-soft);
+  --color-danger-line: var(--c-danger-line);
+  --color-danger-bg: var(--c-danger-bg);
+  --color-ok: var(--c-ok);
+  --color-on-ok: var(--c-on-ok);
+  --color-go: var(--c-go);
+  --color-go-soft: var(--c-go-soft);
+  --color-sky: var(--c-sky);
+  --color-purple-mark: var(--c-purple-mark);
+  --color-blue-mark: var(--c-blue-mark);
+  --color-red-mark: var(--c-red-mark);
+  --color-green-mark: var(--c-green-mark);
+  --color-pink-mark: var(--c-pink-mark);
+  --color-purple-tint: var(--c-purple-tint);
+  --color-blue-tint: var(--c-blue-tint);
+  --color-red-tint: var(--c-red-tint);
+  --color-green-tint: var(--c-green-tint);
+  --color-pink-tint: var(--c-pink-tint);
+  --color-purple-line: var(--c-purple-line);
+  --color-blue-line: var(--c-blue-line);
+  --color-red-line: var(--c-red-line);
+  --color-green-line: var(--c-green-line);
+  --color-pink-line: var(--c-pink-line);
+  --color-purple-bar: var(--c-purple-bar);
+  --color-purple-rest: var(--c-purple-rest);
+  --color-purple-skel: var(--c-purple-skel);
+  --color-green-hover: var(--c-green-hover);
+  --color-green-fill: var(--c-green-fill);
+  --color-on-heart: var(--c-on-heart);
+  --color-scrim: var(--c-scrim);
+  --color-scrim-soft: var(--c-scrim-soft);
   --color-background: var(--background);
   --color-foreground: var(--foreground);
   --color-bg-primary: var(--bg-primary);
@@ -47,7 +276,6 @@
   --color-text-tertiary: var(--text-tertiary);
   --color-text-placeholder: var(--text-placeholder);
   --color-accent-purple: var(--accent-purple);
-  --color-accent-yellow: var(--accent-yellow);
   --color-accent-green: var(--accent-green);
   --color-error: var(--error);
   --font-sans: var(--font-brand), system-ui, -apple-system, sans-serif;
@@ -70,7 +298,7 @@ body {
 /* ─── Selection ─── */
 ::selection {
   background: rgba(139, 92, 246, 0.25);
-  color: #F4F4F5;
+  color: var(--c-ink);
 }
 
 /* ─── Focus ─── */
@@ -280,4 +508,40 @@ html[data-arriving] header { animation: ll-arrive 0.5s var(--ease-out) both; }
   ::view-transition-group(*),
   ::view-transition-old(*),
   ::view-transition-new(*) { animation-duration: 0s !important; animation-delay: 0s !important; }
+}
+
+/* The profile score's heart (LiquidHeart.tsx): its surface rocks a few times, then rests. */
+@keyframes ll-wave { to { transform: translateX(-50%); } }
+.ll-wave { transform-box: fill-box; animation: ll-wave 2.6s linear 4; }
+
+/* ─── Changing between light and dark (lib/theme.ts, ThemeToggle.tsx) ───
+   The new look opens as a circle from the button; the script sets the circle's path. Nothing else is
+   named meanwhile, so the top bar changes with the rest. */
+:root[data-theme-moving] * { view-transition-name: none !important; }
+:root[data-theme-moving]::view-transition-old(root),
+:root[data-theme-moving]::view-transition-new(root) { animation: none; mix-blend-mode: normal; }
+:root[data-theme-moving]::view-transition-new(root) { z-index: 1; }
+/* Browsers without view transitions: the colours fade instead */
+:root[data-theme-fading] *,
+:root[data-theme-fading] *::before,
+:root[data-theme-fading] *::after {
+  transition: background-color 0.35s ease, border-color 0.35s ease, color 0.35s ease, fill 0.35s ease, stroke 0.35s ease !important;
+}
+
+/* Loopy is drawn on near-black, so on the mind map's dark centre box it needs an edge in light mode */
+:root[data-theme="light"] .ll-loopy-ring { box-shadow: 0 0 0 2px var(--c-surface); }
+
+/* The button's icon: one shape. As the moon, a second circle bites into the disc; as the sun, the bite
+   slides away, the disc shrinks and the rays turn out from behind it, one after another. */
+.ll-theme-icon :is(.disc, .bite, .rays, .rays path) { transform-origin: 12px 12px; }
+.ll-theme-icon .disc { transition: transform 0.55s var(--ease-out); }
+.ll-theme-icon .bite { transition: transform 0.55s var(--ease-out); }
+.ll-theme-icon .rays { transform: rotate(-75deg); transition: transform 0.65s var(--ease-out); }
+.ll-theme-icon .rays path { transform: scale(0.4); opacity: 0; transition: transform 0.4s var(--ease-out), opacity 0.2s ease; }
+:root[data-theme="light"] .ll-theme-icon .disc { transform: scale(0.52); }
+:root[data-theme="light"] .ll-theme-icon .bite { transform: translate(11px, -11px); }
+:root[data-theme="light"] .ll-theme-icon .rays { transform: none; }
+:root[data-theme="light"] .ll-theme-icon .rays path { transform: none; opacity: 1; transition-delay: calc(0.14s + var(--i) * 0.025s); }
+@media (prefers-reduced-motion: reduce) {
+  .ll-theme-icon * { transition: none !important; }
 }

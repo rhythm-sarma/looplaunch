@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { describe, test } from "node:test";
-import { contentTerm, hashtagsOf, pickKeywords, pickNews, pickVideos, runContentResearch, sameStory, summariseWeek, summariseYear } from "../content";
+import { contentTerm, hashtagsOf, pickKeywords, pickNews, pickVideos, runContentResearch, sameStory, startContentResearch, summariseWeek, summariseYear } from "../content";
 import { marketFromStored, marketTimeZone } from "../market";
 import { parseAutocomplete, parseNews, parseTrends, parseTrendsRelated, parseYouTube, type ProviderResult, type SerpApiClient } from "../serpapi";
 import { profile } from "./helpers";
@@ -226,6 +226,39 @@ describe("runContentResearch", () => {
     assert.ok(intel.news.length > 0);
     assert.ok(intel.limitations.some((l) => /YouTube search out of monthly searches/.test(l)));
     assert.ok(intel.limitations.some((l) => /couldn't write/.test(l)));
+  });
+});
+
+describe("startContentResearch", () => {
+  test("the searches don't wait for Loopy's ideas, which come later on a copy", async () => {
+    const ok = <T>(data: T): ProviderResult<T> => ({ ok: true, data, fromCache: false, fetchedAt: NOW.toISOString() });
+    let write: (ideas: { hooks: { n: number; hook: string }[]; captions: string[] }) => void = () => {};
+    const { searched, complete } = await startContentResearch({
+      profile: profile({ category: "smartphones" }),
+      market: marketFromStored({ country: "India", searchLocation: "India" }),
+      deps: {
+        now: () => NOW,
+        serp: {
+          googleSearch: async () => ({ ok: false, kind: "not_configured", message: "" }),
+          adLibrary: async () => ({ ok: false, kind: "not_configured", message: "" }),
+          resolveLocation: async () => null,
+          trends: async (_q, _m, range) => ok(parseTrends(fixture(range === "today 12-m" ? "trends-12m" : "trends-7d"))),
+          trendsRelated: async () => ok(parseTrendsRelated(fixture("trends-related"))),
+          youtube: async () => ok(parseYouTube(fixture("youtube"))),
+          news: async () => ok(parseNews(fixture("news"))),
+          autocomplete: async () => ok(parseAutocomplete(fixture("autocomplete"))),
+        },
+        writeIdeas: () => new Promise((resolve) => (write = resolve)),
+      },
+    });
+    assert.ok(searched.news.length > 0 && searched.videos.length > 0 && searched.keywords.length > 0);
+    write({ hooks: [{ n: 1, hook: "Post about story 1" }], captions: ["One"] });
+    const full = await complete;
+    assert.equal(full.news[0].hook, "Post about story 1");
+    assert.deepEqual(full.captions, ["One"]);
+    // What's already on screen isn't changed underneath it.
+    assert.ok(searched.news.every((n) => !n.hook));
+    assert.deepEqual(searched.captions, []);
   });
 });
 
