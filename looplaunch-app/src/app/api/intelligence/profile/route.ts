@@ -4,7 +4,8 @@
  *   text                   optional: handle, name, bio, link, highlights, typed or pasted
  *   images                 optional: up to 2 screenshots of the profile (PNG, JPEG, WebP, HEIC)
  *   username               optional: the handle read off the screenshot (./read) and confirmed on the
- *                          "Is this you?" card; its public profile (kept 15 minutes) is scored too
+ *                          "Is this you?" card; its public profile (kept 15 minutes) is scored too,
+ *                          with what that screenshot showed on top (instagram-profile.ts profileForScoring)
  *
  * The Content tab's Instagram profile score: Loopy scores the profile out of 100 on 12 parts and
  * rewrites the ones that lose points (src/lib/intelligence/instagram.ts). One AI call, about
@@ -23,8 +24,8 @@ import { canUseSession } from "@/lib/auth/session-access";
 import { getSignedInClaims } from "@/lib/auth/supabase-server";
 import { rejectIfNoAccess } from "@/lib/auth/team-guard";
 import { cleanProfileScore } from "@/lib/intelligence/instagram";
-import { findInstagramProfile } from "@/lib/intelligence/instagram-lookup";
-import { handleFrom, inlineImage, normaliseHandle, profileAsText, type InstagramProfile } from "@/lib/intelligence/instagram-profile";
+import { findInstagramProfile, seenFor } from "@/lib/intelligence/instagram-lookup";
+import { handleFrom, inlineImage, normaliseHandle, profileAsText, profileForScoring, type InstagramProfile } from "@/lib/intelligence/instagram-profile";
 import { AI_BUSY, settleWithin } from "@/lib/intelligence/still-writing";
 import { getSession, updateMessage } from "@/lib/intelligence/store";
 import type { ScoredProfile } from "@/lib/intelligence/types";
@@ -113,11 +114,12 @@ export async function POST(request: Request) {
 
   // The profile they confirmed: normally still remembered from ./read a moment ago. When Instagram
   // wouldn't show it, they said yes to what their screenshot showed: score the screenshot alone.
-  // No Google step here: ./read already had its one try.
+  // No Google step here: ./read already had its one try. What their screenshot showed there (bio,
+  // counts) goes on top, so an older copy's numbers never reach the score.
   let crawled: InstagramProfile | undefined;
   if (handle) {
     const found = await findInstagramProfile(handle, { mayUseGoogle: () => false });
-    if (found.ok) crawled = found.profile;
+    if (found.ok) crawled = profileForScoring(found.profile, seenFor(claims.userId, handle));
     else if (!files.length) return NextResponse.json({ error: found.message, reason: found.reason }, { status: found.reason === "notFound" ? 404 : 503 });
   }
 
@@ -139,8 +141,9 @@ export async function POST(request: Request) {
           body: { error: "Loopy couldn't see enough of your profile to score it. Add a screenshot of the top of your profile." },
         };
       }
+      // Google's copy only filled gaps around a screenshot: the header says so
       const profile: ScoredProfile = crawled
-        ? { username: crawled.username, fullName: crawled.fullName, picture: crawled.picture, from: "instagram" }
+        ? { username: crawled.username, fullName: crawled.fullName, picture: crawled.picture, from: crawled.from === "google" && files.length ? "screenshot" : "instagram" }
         : { username: handle ?? handleFrom((raw as { username?: unknown } | null)?.username), from: files.length ? "screenshot" : "text" };
       profileScore.profile = profile;
       await updateMessage(session.id, strategy.id, { profileScore });

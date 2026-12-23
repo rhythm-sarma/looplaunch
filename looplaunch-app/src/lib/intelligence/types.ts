@@ -168,7 +168,8 @@ export interface AdvertiserAdCreative {
   competitorName?: string;
   /** True when the advertiser's name matches the competitor (not a reseller or agency) */
   advertiserMatchesCompetitor?: boolean;
-  source?: "serpapi_google_ads_transparency_center";
+  /** Via SerpApi, or straight from Google's public Transparency Center site */
+  source?: "serpapi_google_ads_transparency_center" | "google_ads_transparency_center";
   /** When we fetched it from the provider */
   collectedAt?: string;
 }
@@ -287,6 +288,15 @@ export interface CompetitorIntelligence {
     | "insufficient_evidence";
   /** Transparency Center ad creatives */
   creatives?: AdvertiserAdCreative[];
+  /**
+   * The company that owns the brand, as it would appear on a Google ad account
+   * ("Vini Cosmetics" for Fogg). From Loopy's knowledge, so it's only used to look up ad accounts.
+   */
+  company?: string;
+  /** Google ad accounts found for this competitor, and how each was matched */
+  adAccounts?: Array<{ id: string; name: string; country?: string; matchedBy: "company" | "brand" | "website" }>;
+  /** How many ads Google has on record for them in this market (min = max when Google gives an exact count) */
+  adsOnRecord?: { min: number; max: number };
   /** Supporting text evidence quote */
   evidenceSnippet?: string;
   /** Verification timestamp */
@@ -438,12 +448,15 @@ export interface ResearchRunInfo {
   queries: Array<{
     query: string;
     purpose: "competitor_discovery" | "competitor_ads" | "ad_library" | "market_evidence";
-    provider: "serpapi" | "tavily";
+    /** "adstransparency" = Google's public Ads Transparency Center site (free) */
+    provider: "serpapi" | "tavily" | "adstransparency";
     fromCache: boolean;
     ok: boolean;
     observedAt?: string;
   }>;
-  requests: Record<"serpapi" | "tavily", { network: number; cached: number; failed: number }>;
+  requests: Record<"serpapi" | "tavily", { network: number; cached: number; failed: number }> & {
+    adstransparency?: { network: number; cached: number; failed: number };
+  };
   limitations: string[];
   /** Names the AI suggested that no search result confirmed; never counted as competitors */
   unverifiedCompetitors?: Array<{ name: string; domain?: string }>;
@@ -859,6 +872,15 @@ export interface SearchIntelView {
   }>;
   ads: { competitor: KeywordAdResult[]; other: KeywordAdResult[]; own: KeywordAdResult[] };
   adLibrary: AdLibraryEntry[];
+  /** Every competitor whose Ad Library record was checked, with what Google has on record (empty for older analyses) */
+  adLibraryChecked: Array<{
+    name: string;
+    domain?: string;
+    status: NonNullable<CompetitorIntelligence["transparencyStatus"]>;
+    adsOnRecord?: { min: number; max: number };
+    /** Ad account names, when they differ from the brand name ("Vini Cosmetics Pvt Ltd") */
+    accounts: string[];
+  }>;
   competitors: CompetitorIntelligence[];
   searches: Array<{ query: string; purpose: string; fromCache: boolean; ok: boolean }>;
   organic: Array<{ position: number; title: string; link: string; domain: string }>;

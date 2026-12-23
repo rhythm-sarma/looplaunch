@@ -6,7 +6,8 @@
  *   plus organic results, People Also Ask and more for one query. Same shape as `google`,
  *   so one parser reads both. One call answers several research needs.
  * - `google_ads_transparency_center`: an advertiser's ads in Google's Ads Transparency
- *   Center (`text` = domain, `region` = numeric country code).
+ *   Center (`text` = domain, or `advertiser_id` = ad account IDs; `region` = numeric country
+ *   code). Only a stand-in: the research asks Google's free site first (transparency.ts).
  * - Content tools (src/lib/research/content.ts): `google_trends` (interest over time, and
  *   related searches), `google_news` and `google_autocomplete`.
  * Free endpoints: Locations API (city → canonical location) and Account API (quota).
@@ -28,6 +29,8 @@ const ENDPOINT = "https://serpapi.com/search.json";
 const TIMEOUT_MS = 15_000;
 /** SerpApi reports an empty result page as an error message; it is a valid, empty answer. */
 const NO_RESULTS = /hasn't returned any results|no results/i;
+/** A blank Google page (see isBlankGoogleSearch) is kept this long at most */
+const BLANK_TTL_HOURS = 1;
 
 // ──────────────────────────────────────────────
 // Parsed shapes
@@ -85,6 +88,8 @@ export interface GoogleSearchData {
 
 export interface AdLibraryData {
   creatives: AdvertiserAdCreative[];
+  /** How many ads match in all, when the source says (min = max for an exact count) */
+  total?: { min: number; max: number };
 }
 
 /** One point of Google Trends interest: 0 to 100, relative to the busiest point in the range. */
@@ -145,6 +150,8 @@ export interface SerpCallContext {
 export interface SerpApiClient {
   googleSearch(query: string, market: SearchMarket, ctx: SerpCallContext): Promise<ProviderResult<GoogleSearchData>>;
   adLibrary(domain: string, market: SearchMarket, ctx: SerpCallContext): Promise<ProviderResult<AdLibraryData>>;
+  /** Every ad on record for these ad accounts (Transparency Center advertiser IDs, "AR…"), wherever the ads point */
+  adLibraryByAdvertisers(advertiserIds: string[], market: SearchMarket, ctx: SerpCallContext): Promise<ProviderResult<AdLibraryData>>;
   /** Google Trends interest over the last 12 months (weekly) or 7 days (hourly), in the market's country */
   trends(query: string, market: SearchMarket, range: TrendsRange, ctx: SerpCallContext): Promise<ProviderResult<TrendsSeries>>;
   /** Google Trends "related searches" over the last 3 months */
@@ -317,7 +324,13 @@ export function parseAdLibrary(data: Json, collectedAt: string): AdLibraryData {
       collectedAt,
     });
   }
-  return { creatives };
+  const total = num((data.search_information as Json | undefined)?.total_results);
+  return { creatives, total: total !== undefined ? { min: total, max: total } : undefined };
+}
+
+/** A Google results page with nothing on it at all: a glitch, not an answer (see request()). */
+export function isBlankGoogleSearch(data: GoogleSearchData): boolean {
+  return data.ads.length + data.organic.length + data.peopleAlsoAsk.length + data.shopping.length + data.local.length === 0;
 }
 
 // ─── Content tools ───
@@ -413,7 +426,13 @@ export function createSerpApiClient({ apiKey, cache, config, fetchImpl = fetch, 
     parse: (data: Json, fetchedAt: string) => T,
     ctx: SerpCallContext,
     label: string,
-    ttlHours = config.cacheTtlHours
+    ttlHours = config.cacheTtlHours,
+    /**
+     * A result that looks like a glitch, not an answer (a Google page with nothing on it at
+     * all). It's asked once more, past SerpApi's own cache; if it's blank again it's kept
+     * for an hour only, so the next analysis asks again instead of reusing the blank.
+     */
+    isBlank?: (data: T) => boolean
   ): Promise<ProviderResult<T>> {
     const started = Date.now();
     const log = (cacheHit: boolean, success: boolean, error?: string) =>
@@ -426,7 +445,10 @@ export function createSerpApiClient({ apiKey, cache, config, fetchImpl = fetch, 
 
     const key = cacheKey("serpapi", operation, { ...keyParams, v: PARSER_VERSION });
     const cached = await cache.get<T>(key);
-    if (cached) {
+    // Blanks saved before blanks were kept briefly are ignored once they're an hour old.
+    const staleBlank =
+      cached !== null && Boolean(isBlank?.(cached.value)) && Date.now() - new Date(cached.fetchedAt).getTime() > BLANK_TTL_HOURS * 3_600_000;
+    if (cached && !staleBlank) {
       log(true, true);
       return { ok: true, data: cached.value, fromCache: true, fetchedAt: cached.fetchedAt };
     }
@@ -436,6 +458,7 @@ export function createSerpApiClient({ apiKey, cache, config, fetchImpl = fetch, 
     url.searchParams.set("api_key", apiKey);
 
     let failure: { kind: ProviderFailureKind; message: string } = { kind: "network", message: "No response" };
+    let askedAgain = false;
     for (let attempt = 0; attempt <= config.maxRetries; attempt++) {
       if (attempt > 0) await wait(1000 * attempt);
       let retry = false;
@@ -446,8 +469,19 @@ export function createSerpApiClient({ apiKey, cache, config, fetchImpl = fetch, 
         if (res.ok && (!errText || NO_RESULTS.test(errText))) {
           const fetchedAt = new Date().toISOString();
           const parsed = parse(errText ? {} : body, fetchedAt);
-          const entry = await cache.set(key, { provider: "serpapi", operation, params: keyParams }, parsed, ttlHours);
-          log(false, true);
+          const blank = Boolean(isBlank?.(parsed));
+          if (blank && !askedAgain) {
+            // SerpApi answers a repeat search from its own cache for an hour; no_cache asks Google again.
+            askedAgain = true;
+            log(false, true, "blank page, asked again");
+            console.warn(`[SerpApi] ${operation} came back blank for "${label}"; asking once more`);
+            url.searchParams.set("no_cache", "true");
+            await wait(1000);
+            attempt--;
+            continue;
+          }
+          const entry = await cache.set(key, { provider: "serpapi", operation, params: keyParams }, parsed, blank ? Math.min(ttlHours, BLANK_TTL_HOURS) : ttlHours);
+          log(false, true, blank ? "blank page again" : undefined);
           return { ok: true, data: parsed, fromCache: false, fetchedAt: entry.fetchedAt };
         }
         const classified = classifyError(errText || `HTTP ${res.status}`, res.status);
@@ -476,7 +510,9 @@ export function createSerpApiClient({ apiKey, cache, config, fetchImpl = fetch, 
         { q: canonicalQuery(query), location: market.location, gl: market.gl },
         (data) => parseGoogleSearch(data),
         ctx,
-        query
+        query,
+        config.cacheTtlHours,
+        isBlankGoogleSearch
       );
     },
 
@@ -488,6 +524,19 @@ export function createSerpApiClient({ apiKey, cache, config, fetchImpl = fetch, 
         (data, fetchedAt) => parseAdLibrary(data, fetchedAt),
         ctx,
         domain
+      );
+    },
+
+    adLibraryByAdvertisers(advertiserIds, market, ctx) {
+      // `text` takes a website only (a company name returns nothing, checked Dec 2026); accounts go by ID.
+      const ids = [...new Set(advertiserIds)].sort().join(",");
+      return request(
+        "google_ads_transparency_center",
+        { engine: "google_ads_transparency_center", advertiser_id: ids, region: market.region, num: "40" },
+        { advertiser_id: ids, region: market.region },
+        (data, fetchedAt) => parseAdLibrary(data, fetchedAt),
+        ctx,
+        `accounts ${ids}`
       );
     },
 

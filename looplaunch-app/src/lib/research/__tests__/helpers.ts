@@ -15,6 +15,7 @@ import type {
   RawSearchAd,
   SerpApiClient,
 } from "../serpapi";
+import type { AdvertiserAccount, TransparencyClient } from "../transparency";
 
 export const NOW = new Date("2026-10-29T12:00:00.000Z");
 
@@ -57,14 +58,15 @@ export function questions(...texts: string[]) {
 
 type SearchResponse = GoogleSearchData | ProviderFailureKind;
 
-/** Fake SerpApi: canned data per query (unknown queries return empty results) and per Ad Library domain. */
+/** Fake SerpApi: canned data per query (unknown queries return empty results), per Ad Library domain and per ad account ID. */
 export function fakeSerp(options: {
   searches?: Record<string, SearchResponse>;
   library?: Record<string, AdvertiserAdCreative[] | ProviderFailureKind>;
+  libraryByAccount?: Record<string, AdvertiserAdCreative[]>;
   location?: string | null;
   fromCache?: boolean;
 } = {}) {
-  const calls = { search: [] as string[], library: [] as string[], location: [] as string[] };
+  const calls = { search: [] as string[], library: [] as string[], libraryAccounts: [] as string[][], location: [] as string[] };
   const ok = <T>(data: T): ProviderResult<T> => ({ ok: true, data, fromCache: Boolean(options.fromCache), fetchedAt: NOW.toISOString() });
   const fail = (kind: ProviderFailureKind): ProviderResult<never> => ({ ok: false, kind, message: `fake ${kind}` });
 
@@ -81,6 +83,11 @@ export function fakeSerp(options: {
       ctx.ledger.record({ provider: "serpapi", operation: "google_ads_transparency_center", query: domain, purpose: ctx.purpose, cacheHit: false, success: typeof response !== "string", durationMs: 1 });
       return typeof response === "string" ? fail(response) : ok<AdLibraryData>({ creatives: response });
     },
+    async adLibraryByAdvertisers(ids, _market, ctx) {
+      calls.libraryAccounts.push(ids);
+      ctx.ledger.record({ provider: "serpapi", operation: "google_ads_transparency_center", query: ids.join(","), purpose: ctx.purpose, cacheHit: false, success: true, durationMs: 1 });
+      return ok<AdLibraryData>({ creatives: ids.flatMap((id) => options.libraryByAccount?.[id] ?? []) });
+    },
     async resolveLocation(city) {
       calls.location.push(city);
       return options.location ?? null;
@@ -94,8 +101,42 @@ export function fakeSerp(options: {
   return { client, calls };
 }
 
+/**
+ * Fake Google Transparency Center site: ad accounts per name looked up, ads per website and
+ * per account. `refuse: true` answers like Google's rate limit.
+ */
+export function fakeTransparency(options: {
+  accounts?: Record<string, AdvertiserAccount[]>;
+  byDomain?: Record<string, AdvertiserAdCreative[]>;
+  byAccount?: Record<string, AdvertiserAdCreative[]>;
+  totals?: Record<string, { min: number; max: number }>;
+  refuse?: boolean;
+} = {}) {
+  const calls = { names: [] as string[], domains: [] as string[], accounts: [] as string[][] };
+  const refused = { ok: false as const, kind: "rate_limited" as const, message: "fake refusal" };
+  const client: TransparencyClient = {
+    async advertisers(name, ctx) {
+      calls.names.push(name);
+      ctx.ledger.record({ provider: "adstransparency", operation: "advertisers", query: name, purpose: "advertiser_lookup", cacheHit: false, success: !options.refuse, durationMs: 1 });
+      if (options.refuse) return refused;
+      return { ok: true, data: options.accounts?.[name] ?? [], fromCache: false, fetchedAt: NOW.toISOString() };
+    },
+    async creatives(filter, _market, ctx) {
+      const label = "domain" in filter ? filter.domain : filter.advertiserIds.join(",");
+      ctx.ledger.record({ provider: "adstransparency", operation: "creatives", query: label, purpose: "ad_library", cacheHit: false, success: !options.refuse, durationMs: 1 });
+      if ("domain" in filter) calls.domains.push(filter.domain);
+      else calls.accounts.push(filter.advertiserIds);
+      if (options.refuse) return refused;
+      const creatives = "domain" in filter ? (options.byDomain?.[filter.domain] ?? []) : filter.advertiserIds.flatMap((id) => options.byAccount?.[id] ?? []);
+      return { ok: true, data: { creatives, total: options.totals?.[label] }, fromCache: false, fetchedAt: NOW.toISOString() };
+    },
+  };
+  return { client, calls };
+}
+
 export function deps(options: {
   serp: SerpApiClient;
+  transparency?: TransparencyClient;
   tavily?: TavilySearchResult[] | ProviderFailureKind;
   competitors?: Array<Partial<IdentifiedCompetitor> & { name: string; domain: string }> | null;
 }): Partial<ResearchDeps> & {
@@ -106,6 +147,7 @@ export function deps(options: {
   const state = { geminiCalls: 0, tavilyCalls: [] as Array<{ query: string; country: string }>, competitorMarkets: [] as SearchMarket[] };
   return {
     serp: options.serp,
+    transparency: options.transparency ?? null,
     tavily: async (query, ledger, country) => {
       state.tavilyCalls.push({ query, country });
       const response = options.tavily ?? [];

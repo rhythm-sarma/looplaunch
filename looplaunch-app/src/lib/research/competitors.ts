@@ -148,6 +148,8 @@ export interface ValidatedCompetitor {
   /** Gemini's 0-100 similarity, when Gemini picked it */
   similarity?: number;
   why?: string;
+  /** The company that owns the brand, when Loopy knows it (for finding its ad accounts) */
+  company?: string;
   /** Evidence items that confirm it */
   confirmedBy: EvidenceItem[];
 }
@@ -163,6 +165,7 @@ export interface CompetitorCandidate {
   type: CompetitorCategory;
   similarity?: number;
   why?: string;
+  company?: string;
 }
 
 export function validateCandidates(
@@ -198,7 +201,7 @@ export function validateCandidates(
     if (ownResults.length > 0 && ownResults.every((e) => e.kind !== "ad" && LIST_ARTICLE.test(e.title))) continue;
 
     const type: CompetitorCategory = site && KNOWN_MARKETPLACES.has(site) ? "marketplace" : c.type;
-    verified.push({ name, domain: host || site, type, similarity: c.similarity, why: c.why, confirmedBy });
+    verified.push({ name, domain: host || site, type, similarity: c.similarity, why: c.why, company: c.company, confirmedBy });
   }
   return { verified, unverified };
 }
@@ -290,6 +293,7 @@ export function toCompetitors(
 
     const competitor: CompetitorIntelligence = {
       name: v.name,
+      company: v.company || undefined,
       domain: v.domain || undefined,
       website: v.domain ? `https://${v.domain}` : "",
       description: clip(v.why || fromThem[0]?.snippet || v.confirmedBy[0]?.snippet, 260),

@@ -17,7 +17,7 @@
  */
 
 import { parseGoogleSearch } from "@/lib/research/serpapi";
-import { pageHasEnough, readProfilePage, readSearchResults, type InstagramProfile } from "./instagram-profile";
+import { pageHasEnough, readProfilePage, readSearchResults, type InstagramProfile, type ScreenDetails } from "./instagram-profile";
 
 /** An honest client name: Instagram serves its preview tags to link previewers. */
 const USER_AGENT = "Mozilla/5.0 (compatible; ProfilePreview/1.0)";
@@ -50,13 +50,40 @@ interface Deps {
 }
 
 type Remembered = { at: number; lookup: Lookup };
-const state = globalThis as unknown as { __instagramLookups?: Map<string, Remembered>; __instagramBackOffUntil?: number };
+type Seen = { at: number; seen: ScreenDetails };
+const state = globalThis as unknown as {
+  __instagramLookups?: Map<string, Remembered>;
+  __instagramSeen?: Map<string, Seen>;
+  __instagramBackOffUntil?: number;
+};
 const remembered = (state.__instagramLookups ??= new Map());
+const seenReads = (state.__instagramSeen ??= new Map());
 
-/** For tests: forget every lookup and any back-off. */
+/** For tests: forget every lookup, every screenshot read and any back-off. */
 export function forgetLookups() {
   remembered.clear();
+  seenReads.clear();
   state.__instagramBackOffUntil = 0;
+}
+
+/**
+ * What this person's screenshot showed for a handle (profile/read), kept as long as a found profile,
+ * so the score after "Yes, score this profile" gets the fresh bio and counts, not an older copy.
+ * The photo's place isn't kept: the page cuts the photo out itself.
+ */
+export function rememberSeen(userId: string, handle: string, seen: ScreenDetails, now = Date.now()) {
+  const details = { ...seen };
+  delete details.photo;
+  const key = `${userId}:${handle}`;
+  seenReads.delete(key); // newest last, so the oldest goes first when there are too many
+  seenReads.set(key, { at: now, seen: details });
+  if (seenReads.size > 500) seenReads.delete(seenReads.keys().next().value as string);
+}
+
+/** The screenshot read rememberSeen kept, if it's still fresh. */
+export function seenFor(userId: string, handle: string, now = Date.now()): ScreenDetails | undefined {
+  const kept = seenReads.get(`${userId}:${handle}`);
+  return kept && now - kept.at < FOUND_MS ? kept.seen : undefined;
 }
 
 /** Reads a response's body up to a size; with `enough`, stops as soon as it says so. Null when over the size. */

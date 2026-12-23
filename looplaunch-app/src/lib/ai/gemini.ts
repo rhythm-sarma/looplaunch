@@ -446,6 +446,11 @@ export interface IdentifiedCompetitor {
   why: string;
   /** Numbers of the search results that mention them */
   evidence: number[];
+  /**
+   * The company that owns the brand, by its legal name ("Vini Cosmetics Pvt Ltd" for Fogg),
+   * from the model's own knowledge; "" when unsure. Only used to find their Google ad accounts.
+   */
+  company?: string;
 }
 
 /**
@@ -505,9 +510,10 @@ Rules:
 - Every competitor MUST cite the numbers of the results above that show it (its own site, its ad, or a result naming it). If no result shows it, leave it out, even if you know it.
 - Use the brand's official website domain. Use "" for a local business whose website isn't in the results.
 - Don't guess prices, sizes or facts that aren't in the results.
+- "company" is the one field from your own knowledge: the company that owns the brand, by its registered legal name as it would appear on its Google ads account (Fogg: "Vini Cosmetics Pvt Ltd"; Wild Stone: "McNroe Consumer Products Pvt Ltd"). Use "" if you aren't sure; never invent one.
 
 Reply with JSON only, at most 12 competitors, strongest first:
-{"competitors": [{"name": "Brand", "domain": "brand.com", "type": "direct", "similarity": 0-100, "why": "One plain sentence from the results: what they sell and why buyers compare them.", "evidence": [1, 4]}]}`;
+{"competitors": [{"name": "Brand", "domain": "brand.com", "type": "direct", "similarity": 0-100, "why": "One plain sentence from the results: what they sell and why buyers compare them.", "evidence": [1, 4], "company": "Owner Company Pvt Ltd"}]}`;
 
   try {
     // The model returns either {"competitors": [...]} or a bare [...]; accept both.
@@ -529,6 +535,7 @@ Reply with JSON only, at most 12 competitors, strongest first:
           similarity: Number.isFinite(similarity) && c.similarity !== null ? Math.max(0, Math.min(100, similarity)) : undefined,
           why: String(c.why || "").trim(),
           evidence: Array.isArray(c.evidence) ? c.evidence.filter((n): n is number => typeof n === "number" && validNumbers.has(n)) : [],
+          company: typeof c.company === "string" && c.company.trim().length >= 2 ? c.company.trim().slice(0, 120) : undefined,
         };
       })
       .filter((c) => !c.domain || c.domain !== ownDomain);
@@ -1082,20 +1089,27 @@ Reply with JSON only: {"username": "...", "parts": [{"id": "name_field", "score"
 }
 
 /**
- * Reads the account's @username (and display name, if shown) off profile screenshots, before
- * anything is scored, so the page can find that profile and ask "Is this you?". A tiny call: the
- * page sends the top of the screenshots as one image, and the answer is a few words. No scoring.
+ * Reads the account's @username off profile screenshots, before anything is scored, so the page can
+ * find that profile and ask "Is this you?". The same call reads what else the top of the profile
+ * shows (name, bio, link, counts, where the photo is): from a data centre Instagram's page is usually
+ * out of reach and Google's copy has no bio or picture. A small call: the page sends the top of the
+ * screenshots as one image, and the answer is a few lines (about 200 tokens). No scoring.
  * instagram-profile.ts cleanHandleRead checks the answer.
  */
 export async function readInstagramHandle(images: Array<{ mimeType: string; data: string }>): Promise<unknown> {
-  const model = getJsonModel(100, 0);
+  const model = getJsonModel(400, 0);
   if (!model) throw new Error("GEMINI_API_KEY not configured");
 
-  const prompt = `The attached ${images.length === 1 ? "image shows" : "images show"} the top of an Instagram profile, from screenshots. Read:
-- "username": the profile's own username, exactly as written, without the @. On a phone it's at the very top of the screen; on a computer it's beside the profile photo. Ignore every other account (in comments, tags, "Followed by", suggestions). null if it can't be read clearly; never guess one from the name.
+  const two = images.length > 1;
+  const prompt = `The attached ${two ? "images show" : "image shows"} the top of an Instagram profile, from screenshots. Read only this profile's own details; ignore every other account (in comments, tags, "Followed by", suggestions):
+- "username": the profile's own username, exactly as written, without the @. On a phone it's at the very top of the screen; on a computer it's beside the profile photo. null if it can't be read clearly; never guess one from the name.
 - "name": the profile's display name (the bold name above the bio), or null.
+- "bio": the bio exactly as written, with its line breaks as \\n, its emoji and hashtags. Leave out the category label (like "Shopping & retail"), the link and the "Followed by" line. null if there's no bio or it can't be read.
+- "link": the link under the bio as written (like "example.com/shop"), or null.
+- "posts", "followers", "following": the three counts exactly as written (like "2,392", "234K", "4"), or null.
+- "photo": where the round profile photo is, {"box_2d": [ymin, xmin, ymax, xmax]${two ? ', "image": 1 or 2' : ""}} with each number from 0 to 1000 of the image, or null.
 
-Reply with JSON only: {"username": "...", "name": "..."}`;
+Reply with JSON only: {"username": "...", "name": "...", "bio": "...", "link": "...", "posts": "...", "followers": "...", "following": "...", "photo": {"box_2d": [0, 0, 0, 0]${two ? ', "image": 1' : ""}}}`;
 
   return withRetry("readInstagramHandle", async () => {
     const result = await model.generateContent([prompt, ...images.map((img) => ({ inlineData: { mimeType: img.mimeType, data: img.data } }))]);

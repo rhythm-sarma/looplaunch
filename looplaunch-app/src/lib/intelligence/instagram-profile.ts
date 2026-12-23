@@ -12,6 +12,10 @@
  * - The old JSON (api/v1/users/web_profile_info) answers 404 for everyone logged out now.
  * - A missing account gets the same error page Instagram shows when it won't show a real one to
  *   a visitor, so "not found" can never be certain: the wording says "couldn't find", never "doesn't exist".
+ *
+ * From a data centre (Render) Instagram usually refuses, and Google's copy has the name and counts
+ * (often days old) but no bio or picture. So the screenshot read also takes the bio, link, counts and
+ * where the photo is, and those win (mergeProfile); the page cuts the photo out itself (photoCrop).
  */
 
 /** A public profile as the "Is this you?" card shows it. */
@@ -24,10 +28,35 @@ export interface InstagramProfile {
   followers?: string;
   following?: string;
   posts?: string;
+  /** The link under the bio, as written ("example.com/shop"). Only a screenshot shows it. */
+  link?: string;
   /** The 150 px picture as a small data: URL. Instagram's picture links expire within days. */
   picture?: string;
   /** "instagram": its own page; "google": Google's copy of it, when Instagram wouldn't answer */
   from: "instagram" | "google";
+}
+
+/**
+ * Where the profile photo is in one of the images the page sent for reading: Gemini's box_2d,
+ * [ymin, xmin, ymax, xmax] in thousandths of that image.
+ */
+export interface PhotoBox {
+  /** Which image, counted from 0 */
+  image: number;
+  box: [number, number, number, number];
+}
+
+/** What the screenshot shows besides the username, checked. A part is missing when it couldn't be read. */
+export interface ScreenDetails {
+  fullName?: string;
+  /** Line breaks kept */
+  bio?: string;
+  link?: string;
+  /** As written on the screenshot: "2,392", "234K" */
+  posts?: string;
+  followers?: string;
+  following?: string;
+  photo?: PhotoBox;
 }
 
 /** What Instagram allows in a username: letters, numbers, dots and underscores, up to 30. */
@@ -65,19 +94,182 @@ export function handleFrom(raw: unknown): string | undefined {
  */
 const NOT_A_READ = new Set(["null", "none", "undefined", "unknown", "username", "instagram", "notvisible", "not_visible"]);
 
+/** A model's words for "there isn't one" or "couldn't read it", in a bio or link, once spaces and marks are gone. */
+const NO_TEXT = new Set(["null", "none", "undefined", "unknown", "na", "nobio", "nolink", "empty", "notvisible"]);
+const saysNothing = (text: string) => NO_TEXT.has(text.toLowerCase().replace(/[^a-z]/g, ""));
+
+const BIO_MAX = 300;
+const LINK_MAX = 100;
+/** Thousandths: a box under 2% of the image either way is a speck, not a profile photo */
+const BOX_MIN = 20;
+
+/** The bio as written: line breaks kept, spaces tidied, Instagram's "… more" dropped. */
+function cleanBio(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined;
+  const text = value
+    .replace(/\r\n?/g, "\n")
+    .split("\n")
+    .map((line) => line.replace(/[ \t]+/g, " ").trim())
+    .join("\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .replace(/\s*(?:\.\.\.|…)\s*more$/i, "…")
+    .trim();
+  if (!text || saysNothing(text)) return undefined;
+  return text.length > BIO_MAX ? `${text.slice(0, BIO_MAX).trimEnd()}…` : text;
+}
+
+/** The link under the bio: one line that looks like an address ("shop.in", "linktr.ee/shop and 1 more"). Shown as text, never opened. */
+function cleanLink(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined;
+  const text = value.replace(/\s+/g, " ").trim().replace(/^https?:\/\//i, "");
+  if (!text || text.length > LINK_MAX || saysNothing(text) || !/[a-z0-9-]\.[a-z]{2,}/i.test(text)) return undefined;
+  return text;
+}
+
+/** A count as Instagram writes it: "2,392", "234K", "1.2M". A plain number is taken as it is. */
+function cleanCount(value: unknown): string | undefined {
+  const text =
+    typeof value === "number" ? (Number.isInteger(value) && value >= 0 ? String(value) : "") : typeof value === "string" ? value.replace(/\s+/g, "").toUpperCase() : "";
+  return /^\d[\d.,]{0,11}[KMB]?$/.test(text) ? text : undefined;
+}
+
+/**
+ * Where the profile photo is: Gemini's box_2d ([ymin, xmin, ymax, xmax], 0 to 1000) and which image
+ * (1 or 2, as the model counts). Undefined when it's out of range, back to front, a speck, or in an
+ * image that wasn't sent. Whether it's square needs the image's size: see photoCrop.
+ */
+function cleanPhotoBox(value: unknown, imageCount: number): PhotoBox | undefined {
+  if (!value || typeof value !== "object") return undefined;
+  const photo = (Array.isArray(value) ? { box_2d: value } : value) as Record<string, unknown>;
+  const box = photo.box_2d ?? photo.box;
+  if (!Array.isArray(box) || box.length !== 4 || !box.every((n) => typeof n === "number" && Number.isFinite(n) && n >= 0 && n <= 1000)) return undefined;
+  const [ymin, xmin, ymax, xmax] = (box as number[]).map(Math.round);
+  if (ymax - ymin < BOX_MIN || xmax - xmin < BOX_MIN) return undefined;
+  const image = photo.image ?? 1;
+  if (typeof image !== "number" || !Number.isInteger(image) || image < 1 || image > imageCount) return undefined;
+  return { image: image - 1, box: [ymin, xmin, ymax, xmax] };
+}
+
 /**
  * What the screenshot reader (gemini.ts readInstagramHandle) answered, checked: the account's
- * handle if it's a real one, and its display name if one was read.
+ * handle if it's a real one, and whatever else of the profile was read (name, bio, link, counts,
+ * where the photo is). `imageCount` is how many images were sent, for the photo's "which image".
  */
-export function cleanHandleRead(raw: unknown): { username?: string; fullName?: string } {
+export function cleanHandleRead(raw: unknown, imageCount = 1): { username?: string } & ScreenDetails {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
   const reply = raw as Record<string, unknown>;
   const username = handleFrom(reply.username);
   const name = typeof reply.name === "string" ? reply.name.replace(/\s+/g, " ").trim().slice(0, 64).trim() : "";
   const fullName = name && !NOT_A_READ.has(name.toLowerCase()) ? name : undefined;
+  const details: ScreenDetails = {
+    fullName,
+    bio: cleanBio(reply.bio),
+    link: cleanLink(reply.link),
+    posts: cleanCount(reply.posts),
+    followers: cleanCount(reply.followers),
+    following: cleanCount(reply.following),
+    photo: cleanPhotoBox(reply.photo, imageCount),
+  };
   return {
     ...(username && !NOT_A_READ.has(username) ? { username } : {}),
-    ...(fullName ? { fullName } : {}),
+    ...Object.fromEntries(Object.entries(details).filter(([, v]) => v !== undefined)),
+  };
+}
+
+/** Pixels: smaller than this, a cut-out photo would be a blur */
+const PHOTO_MIN_PX = 40;
+
+/**
+ * The square to cut the profile photo from, in pixels of the image it was found in. A little inside
+ * the box, so the circle's edge and any story ring stay out. Null when the box isn't roughly square
+ * (a profile photo is a circle) or is too small to show.
+ */
+export function photoCrop(box: PhotoBox["box"], width: number, height: number): { x: number; y: number; size: number } | null {
+  if (!(width > 0 && height > 0)) return null;
+  const [ymin, xmin, ymax, xmax] = box;
+  const x0 = (xmin / 1000) * width;
+  const x1 = (xmax / 1000) * width;
+  const y0 = (ymin / 1000) * height;
+  const y1 = (ymax / 1000) * height;
+  const w = x1 - x0;
+  const h = y1 - y0;
+  if (w < PHOTO_MIN_PX || h < PHOTO_MIN_PX || w / h < 0.8 || w / h > 1.25) return null;
+  const size = Math.min(w, h, width, height) * 0.9;
+  const x = Math.min(Math.max((x0 + x1) / 2 - size / 2, 0), width - size);
+  const y = Math.min(Math.max((y0 + y1) / 2 - size / 2, 0), height - size);
+  return { x: Math.round(x), y: Math.round(y), size: Math.round(size) };
+}
+
+/** Where a detail on the "Is this you?" card came from */
+export type DetailSource = "screenshot" | "instagram" | "google";
+
+/** The profile as the "Is this you?" card shows it: the screenshot first, the looked-up copy only for what it didn't show. */
+export interface MergedProfile extends Omit<InstagramProfile, "from"> {
+  /** Why no bio shows: "empty" when Instagram's own page has none, "unknown" when it couldn't be read */
+  noBio?: "empty" | "unknown";
+  /** Where the details shown came from, the screenshot first */
+  sources: DetailSource[];
+  /** Some counts are Google's copy, which can be days old */
+  oldCounts: boolean;
+}
+
+/**
+ * The screenshot's details win; Instagram's page or Google's copy fill only the gaps. Google's
+ * counts are days old, so none of them shows once the screenshot has any (no fresh and stale
+ * numbers side by side). `picture` is the photo cut out of the screenshot, when there is one.
+ */
+export function mergeProfile(username: string, seen: ScreenDetails = {}, found?: InstagramProfile, picture?: string): MergedProfile {
+  const used = new Set<DetailSource>();
+  const pick = (mine: string | undefined, theirs: string | undefined) => {
+    if (mine) used.add("screenshot");
+    else if (theirs && found) used.add(found.from);
+    return mine || theirs || undefined;
+  };
+  const seenCounts = Boolean(seen.posts || seen.followers || seen.following);
+  const counts = found && !(found.from === "google" && seenCounts) ? found : undefined;
+  const bio = pick(seen.bio, found?.bio);
+  return {
+    username,
+    fullName: pick(seen.fullName, found?.fullName),
+    bio,
+    link: pick(seen.link, found?.link),
+    posts: pick(seen.posts, counts?.posts),
+    followers: pick(seen.followers, counts?.followers),
+    following: pick(seen.following, counts?.following),
+    picture: pick(picture, found?.picture),
+    noBio: bio ? undefined : found?.from === "instagram" ? "empty" : "unknown",
+    sources: (["screenshot", "instagram", "google"] as const).filter((s) => used.has(s)),
+    oldCounts: !seenCounts && found?.from === "google" && Boolean(found.posts || found.followers || found.following),
+  };
+}
+
+const SOURCE_NAMES: Record<DetailSource, string> = { screenshot: "your screenshot", instagram: "Instagram", google: "Google's copy of your profile" };
+
+/** The card's small note on where its details came from. The username always comes off the screenshot. */
+export function whereFrom(profile: Pick<MergedProfile, "sources" | "oldCounts">, problem?: "notFound" | "blocked"): string {
+  const sources = profile.sources.length ? profile.sources : (["screenshot"] as const);
+  return [
+    `From ${sources.map((s) => SOURCE_NAMES[s]).join(" and ")}.`,
+    profile.oldCounts && "The numbers may be a few days old.",
+    problem === "notFound" && "Instagram didn't show us this username, so check it's right.",
+  ]
+    .filter(Boolean)
+    .join(" ");
+}
+
+/** The looked-up profile with what the screenshot showed on top, as the scoring call gets it. */
+export function profileForScoring(found: InstagramProfile, seen?: ScreenDetails): InstagramProfile {
+  const m = mergeProfile(found.username, seen, found);
+  return {
+    username: found.username,
+    fullName: m.fullName,
+    bio: m.bio,
+    link: m.link,
+    posts: m.posts,
+    followers: m.followers,
+    following: m.following,
+    picture: found.picture,
+    from: found.from,
   };
 }
 
@@ -178,7 +370,9 @@ export function profileAsText(p: InstagramProfile): string {
   return [
     `Username: @${p.username}`,
     `Name field: ${p.fullName || "(empty)"}`,
-    `Bio: ${p.bio || "(empty)"}`,
+    // Google's copy often leaves the bio out: missing there isn't the same as empty
+    `Bio: ${p.bio || (p.from === "google" ? "(not known)" : "(empty)")}`,
+    p.link && `Link: ${p.link}`,
     counts && `Counts: ${counts}`,
   ]
     .filter(Boolean)

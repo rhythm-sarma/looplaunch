@@ -9,7 +9,9 @@
  *                   evidence confirms are kept (see competitors.ts)
  *  4. Competitor ads up to MAX_AD_SEARCH_QUERIES more searches, aimed at competitors and never
  *                   at the business's own brand; stops early once enough competitor ads are seen
- *  5. Ad Library    Ads Transparency Center lookups for the top direct competitors
+ *  5. Ad Library    Ads Transparency Center records for the top competitors, found by company
+ *                   name, brand name and website on Google's free site; paid SerpApi lookups
+ *                   only when Google refuses (see ad-library.ts)
  *  6. Assemble      dedupe, classify, apply the 10-per-category limits, record limitations
  *
  * Every provider call goes through the cache and the request ledger. A failed provider
@@ -26,6 +28,7 @@ import type {
   ShoppingProduct,
   TavilySearchResult,
 } from "../intelligence/types";
+import { eachLimited, lookUpAdLibrary, type AdLibraryLookup } from "./ad-library";
 import { classifyAds, mergeAdSightings, selectAds, type AdSighting } from "./ads";
 import { cacheKey, createResearchCache, type ResearchCache } from "./cache";
 import {
@@ -45,6 +48,7 @@ import { selectQuestions, type FoundQuestion, type SelectedQuestion } from "./qu
 import {
   canonicalQuery,
   createSerpApiClient,
+  isBlankGoogleSearch,
   type GoogleSearchData,
   type LocalPlace,
   type OrganicSearchResult,
@@ -52,9 +56,12 @@ import {
   type SerpApiClient,
 } from "./serpapi";
 import { searchTavily } from "./tavily";
+import { createTransparencyClient, type TransparencyClient } from "./transparency";
 
 export interface ResearchDeps {
   serp: SerpApiClient;
+  /** Google's free Ads Transparency Center site; null or missing = Ad Library by website through SerpApi only */
+  transparency?: TransparencyClient | null;
   /** `country` ranks pages from the researched country higher ("India") */
   tavily: (query: string, ledger: ResearchLedger, country: string) => Promise<ProviderResult<TavilySearchResult[]>>;
   identifyCompetitors: (
@@ -117,6 +124,7 @@ export function defaultResearchDeps(config: ResearchConfig): ResearchDeps {
   const cache = createResearchCache();
   return {
     serp: createSerpApiClient({ apiKey: process.env.SERPAPI_API_KEY, cache, config }),
+    transparency: createTransparencyClient({ cache, config }),
     tavily: createTavilySearch(cache, config),
     identifyCompetitors: (profile, evidence, market) => identifyCompetitors(profile, evidence, market),
     now: () => new Date(),
@@ -142,12 +150,6 @@ function failureNote(kind: string): string {
     default:
       return "failed";
   }
-}
-
-function nameMatches(advertiser: string, competitor: string, domain: string): boolean {
-  const a = advertiser.toLowerCase();
-  const label = (domain.split(".")[0] || "").toLowerCase();
-  return a.includes(competitor.toLowerCase()) || (label.length >= 3 && a.includes(label));
 }
 
 export async function runResearch(
@@ -269,46 +271,76 @@ export async function runResearch(
   );
   competitors = toCompetitors(validation.verified, { searches: okQueries(), ads, profile, collectedAt }, config.maxCompetitors);
 
-  // ── 5. Ad Library for the top direct competitors ──
-  const libraryTargets = serpBlocked ? [] : competitors.filter((c) => c.category === "direct" && c.domain).slice(0, config.maxAdLibraryLookups);
-  const libraryRuns: Array<{ domain: string; ok: boolean; fromCache: boolean; fetchedAt?: string }> = [];
-  await Promise.all(
-    libraryTargets.map(async (comp) => {
-      if (!ledger.take("ad_library")) return;
-      const domain = registrableDomain(comp.domain);
-      const res = await deps.serp.adLibrary(domain, market, { ledger, purpose: "ad_library" });
-      libraryRuns.push({ domain, ok: res.ok, fromCache: res.ok && res.fromCache, fetchedAt: res.ok ? res.fetchedAt : undefined });
-      if (!res.ok) {
-        comp.transparencyStatus = "api_error";
-        return;
-      }
-      // A domain search also returns ads from other advertisers that link there (agencies,
-      // resellers, or local businesses linking to google.com). Only the competitor's own count.
-      const theirs = res.data.creatives.filter((cr) => nameMatches(cr.advertiser, comp.name, domain));
-      const dropped = res.data.creatives.length - theirs.length;
-      if (dropped > 0) {
-        limitations.push(`Ad Library: ${dropped} record${dropped === 1 ? "" : "s"} linking to ${domain} came from other advertisers and ${dropped === 1 ? "isn't" : "aren't"} shown as ${comp.name}'s ads.`);
-      }
-      comp.transparencyStatus = theirs.length > 0 ? "verified_has_ads" : res.data.creatives.length > 0 ? "insufficient_evidence" : "no_ads_found";
-      comp.creatives = theirs.map((cr) => ({
-        ...cr,
-        targetDomain: domain,
-        competitorName: comp.name,
-        region: market.iso2,
-        advertiserMatchesCompetitor: true,
-      }));
-    })
-  );
-  // Keep at most maxAds creatives overall, shared between competitors; previews and recent ones first.
-  const perCompetitor = Math.max(1, Math.ceil(config.maxAds / Math.max(1, libraryTargets.length)));
-  let libraryLeft = config.maxAds;
-  for (const comp of libraryTargets) {
-    const sorted = [...(comp.creatives || [])].sort(
-      (a, b) => Number(Boolean(b.image)) - Number(Boolean(a.image)) || (b.lastShownAt || "").localeCompare(a.lastShownAt || "")
-    );
-    comp.creatives = sorted.slice(0, Math.min(perCompetitor, libraryLeft));
-    libraryLeft -= comp.creatives.length;
+  // ── 5. Ad Library: what Google has on record for the top competitors ──
+  // Looked up by company name, brand name and website (see ad-library.ts), two at a time.
+  const libraryTargets = competitors
+    .filter((c) => c.category === "direct" || c.category === "indirect")
+    .slice(0, config.maxAdLibraryCompetitors);
+  const libraryRuns: AdLibraryLookup[] = [];
+  let searchedByName = 0;
+  // The business's own ad accounts (their ads point to its site), so a sister brand under the
+  // same company never shows the business's own ads as a competitor's. One free lookup.
+  const ownAccounts = new Set<string>();
+  if (deps.transparency && libraryTargets.length && registrableDomain(ownDomain)) {
+    const mine = await deps.transparency.creatives({ domain: registrableDomain(ownDomain) }, market, { ledger });
+    if (mine.ok) for (const cr of mine.data.creatives) if (cr.advertiserId) ownAccounts.add(cr.advertiserId);
   }
+  await eachLimited(libraryTargets, 2, async (comp) => {
+    const res = await lookUpAdLibrary(
+      { name: comp.name, domain: comp.domain, company: comp.company },
+      {
+        free: deps.transparency ?? null,
+        serp: deps.serp,
+        serpAllowed: () => !serpBlocked,
+        blockSerp: () => {
+          serpBlocked = true;
+        },
+        ledger,
+        market,
+        ownAccounts,
+      }
+    );
+    libraryRuns.push(...res.lookups);
+    if (res.searchedByName) searchedByName++;
+    if (res.sharedWithOwn.length) {
+      limitations.push(
+        `${comp.name} is advertised by the same company as ${profile.name || "this business"} (${res.sharedWithOwn.slice(0, 2).join(", ")}), so that company's ads aren't counted as a competitor's.`
+      );
+    }
+    // A website search also returns ads from other advertisers that link there (agencies,
+    // resellers, or local businesses linking to google.com). Only the competitor's own count.
+    if (res.dropped > 0) {
+      const domain = registrableDomain(comp.domain);
+      limitations.push(
+        `Ad Library: ${res.dropped} record${res.dropped === 1 ? "" : "s"} linking to ${domain} came from other advertisers and ${res.dropped === 1 ? "isn't" : "aren't"} shown as ${comp.name}'s ads.`
+      );
+    }
+    comp.transparencyStatus = res.status;
+    comp.creatives = res.creatives;
+    comp.adAccounts = res.accounts.length ? res.accounts : undefined;
+    comp.adsOnRecord = res.adsOnRecord;
+  });
+  // Keep at most maxAds creatives overall, previews and recent ones first. Competitors take
+  // turns, one ad each, so they share the slots and one that needs fewer leaves them to others.
+  const queues = libraryTargets.map((comp) =>
+    [...(comp.creatives || [])].sort(
+      (a, b) => Number(Boolean(b.image)) - Number(Boolean(a.image)) || (b.lastShownAt || "").localeCompare(a.lastShownAt || "")
+    )
+  );
+  const picked = libraryTargets.map(() => [] as NonNullable<CompetitorIntelligence["creatives"]>);
+  let libraryKept = 0;
+  while (libraryKept < config.maxAds && queues.some((q) => q.length > 0)) {
+    queues.forEach((q, i) => {
+      const next = libraryKept < config.maxAds ? q.shift() : undefined;
+      if (next) {
+        picked[i].push(next);
+        libraryKept++;
+      }
+    });
+  }
+  libraryTargets.forEach((comp, i) => {
+    comp.creatives = picked[i];
+  });
 
   // ── 6. Assemble ──
   const classified = classifyAds(ads, ownDomain, competitors);
@@ -345,7 +377,28 @@ export async function runResearch(
     limitations.push(`${failedRuns.length} of ${runs.length} Google searches didn't work (${kinds}), so some results may be missing.`);
   }
   if (articleResult && !articleResult.ok && articleResult.kind !== "not_configured") limitations.push("The web search failed, so fewer sources were checked.");
-  if (libraryRuns.some((r) => !r.ok)) limitations.push("Some Ad Library lookups failed.");
+  // A Google page with nothing on it, even when asked twice (serpapi.ts asks again).
+  const blankRuns = runs.filter((r) => r.result.ok && isBlankGoogleSearch(r.result.data));
+  if (blankRuns.length && runs.length > blankRuns.length) {
+    limitations.push(
+      `${blankRuns.length} of ${runs.length} Google searches came back blank, even on a second try (${blankRuns.map((r) => `"${r.query}"`).join(", ")}).`
+    );
+  }
+  const libraryFailed = libraryTargets.filter((c) => c.transparencyStatus === "api_error");
+  if (libraryFailed.length) limitations.push(`The Ad Library couldn't be checked for ${libraryFailed.map((c) => c.name).join(", ")}.`);
+  if (libraryTargets.length && deps.transparency && searchedByName < libraryTargets.length) {
+    limitations.push("Google's Ad Library didn't answer every lookup by company name, so some competitors were checked by website only.");
+  }
+  const libraryChecked = libraryTargets.filter((c) => c.transparencyStatus && c.transparencyStatus !== "api_error" && c.transparencyStatus !== "not_verified");
+  if (libraryChecked.length) {
+    const advertising = libraryChecked.filter((c) => (c.adsOnRecord?.max ?? c.creatives?.length ?? 0) > 0);
+    limitations.push(
+      `Checked Google's Ad Library for ${libraryChecked.length} competitor${libraryChecked.length === 1 ? "" : "s"}` +
+        `${searchedByName ? " by company name, brand name and website" : " by website"}: ` +
+        `${advertising.length ? `${advertising.map((c) => c.name).join(", ")} ${advertising.length === 1 ? "has" : "have"} ads on record.` : "none has ads on record."} ` +
+        "TV, Instagram and shopping-app ads aren't in Google's records."
+    );
+  }
   if (runs.some((r) => r.result.ok)) {
     limitations.push(
       `Saw ${kept.competitor.length} competitor ad${kept.competitor.length === 1 ? "" : "s"} across ${okQueries().length} Google searches. Ads change by time and place, so a competitor missing here may still advertise.`
@@ -364,7 +417,7 @@ export async function runResearch(
           : "empty"
         : nothingFound
           ? "empty"
-          : failedRuns.length > 0 || libraryRuns.some((r) => !r.ok) || (articleResult !== null && !articleResult.ok)
+          : failedRuns.length > 0 || libraryFailed.length > 0 || (articleResult !== null && !articleResult.ok)
             ? "partial"
             : "complete";
 
@@ -392,9 +445,9 @@ export async function runResearch(
       ...(articleResult
         ? [{ query: tavilyQuery, purpose: "market_evidence" as const, provider: "tavily" as const, fromCache: articleResult.ok && articleResult.fromCache, ok: articleResult.ok, observedAt: articleResult.ok ? articleResult.fetchedAt : undefined }]
         : []),
-      ...libraryRuns.map((r) => ({ query: r.domain, purpose: "ad_library" as const, provider: "serpapi" as const, fromCache: r.fromCache, ok: r.ok, observedAt: r.fetchedAt })),
+      ...libraryRuns.map((r) => ({ query: r.query, purpose: "ad_library" as const, provider: r.provider, fromCache: r.fromCache, ok: r.ok, observedAt: r.fetchedAt })),
     ],
-    requests: { serpapi: ledger.counts("serpapi"), tavily: ledger.counts("tavily") },
+    requests: { serpapi: ledger.counts("serpapi"), tavily: ledger.counts("tavily"), adstransparency: ledger.counts("adstransparency") },
     limitations,
     unverifiedCompetitors: validation.unverified.slice(0, 10),
   };
@@ -410,6 +463,10 @@ export async function runResearch(
   console.log(
     `[Research] ${profile.name}: ${competitors.length} competitors, ${kept.competitor.length} competitor ads (+${kept.other.length} other, ${kept.own.length} own), ` +
       `${questions.length} questions. SerpApi ${JSON.stringify(research.requests.serpapi)}, status ${status}`
+  );
+  console.log(
+    `[AdLibrary] ${libraryTargets.map((c) => `${c.name}: ${c.transparencyStatus}${c.adsOnRecord ? ` (${c.adsOnRecord.max} on record)` : ""}${c.adAccounts?.length ? ` via ${c.adAccounts.map((a) => `${a.name} [${a.matchedBy}]`).join("; ")}` : ""}`).join(" | ") || "nothing checked"}. ` +
+      `Free site ${JSON.stringify(research.requests.adstransparency)}`
   );
 
   return {

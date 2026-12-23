@@ -12,8 +12,16 @@
 
 import { getSupabase } from "@/lib/db/supabase";
 
-export type Provider = "serpapi" | "tavily";
-export type Purpose = "competitor_discovery" | "competitor_ads" | "ad_library" | "market_evidence" | "location_lookup" | "content_signals";
+/** "adstransparency" = Google's public Ads Transparency Center site, asked directly (free; see transparency.ts) */
+export type Provider = "serpapi" | "tavily" | "adstransparency";
+export type Purpose =
+  | "competitor_discovery"
+  | "competitor_ads"
+  | "ad_library"
+  | "advertiser_lookup"
+  | "market_evidence"
+  | "location_lookup"
+  | "content_signals";
 
 export interface LedgerEntry {
   provider: Provider;

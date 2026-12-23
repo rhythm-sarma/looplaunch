@@ -5,7 +5,6 @@ import { motion, AnimatePresence, MotionConfig } from "motion/react";
 import { ExternalLink, ChevronDown, Search, MessageCircle, RotateCcw, Lock, ImageOff } from "lucide-react";
 import type { AskSection, CompetitorCategory, KeywordAdResult, SearchIntelCounts, SearchIntelView } from "@/lib/intelligence/types";
 import { possessive } from "@/lib/intelligence/summary";
-import RubberSegment from "@/components/reactbits/RubberSegment";
 import Counter from "@/components/reactbits/Counter";
 
 interface IntelligenceSidebarProps {
@@ -25,7 +24,8 @@ interface IntelligenceSidebarProps {
 }
 
 type Tab = "questions" | "ads" | "competitors";
-type AdGroup = "competitor" | "other" | "own";
+/** The Ads tab's lists: competitors' ads on Google search, competitors' ads on record, everyone else's, and the company's own */
+type AdGroup = "competitor" | "library" | "other" | "own";
 
 type QuickAnswer =
   | { state: "loading" }
@@ -76,9 +76,6 @@ const QUESTIONS_SHOWN = 5;
 
 /** The picked tab or chip slides to its new place; the list under it swaps with a short fade and lift. */
 const SLIDE = { type: "spring", stiffness: 500, damping: 40 } as const;
-/** Once the white tile has slid in, the button itself is white: its dark label never depends on a layer behind it. */
-const PICKED = "bg-ink text-page [transition:color_200ms,background-color_1ms_240ms]";
-const UNPICKED = "bg-field text-soft hover:bg-hover hover:text-ink transition-colors duration-200";
 const SWAP = {
   initial: { opacity: 0, y: 8 },
   animate: { opacity: 1, y: 0, transition: { duration: 0.22, ease: [0.22, 1, 0.36, 1] } },
@@ -86,13 +83,67 @@ const SWAP = {
 } as const;
 
 const googleSearch = (q: string) => `https://www.google.com/search?q=${encodeURIComponent(q)}`;
-const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
+const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : /(s|sh|ch|x)$/.test(word) ? "es" : "s"}`;
+const squash = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, "");
+
+/** What Google has on record for one checked competitor, in a few words. */
+function onRecordLabel(c: SearchIntelView["adLibraryChecked"][number]): string {
+  if (c.status === "api_error") return "Couldn't check";
+  const max = c.adsOnRecord?.max ?? 0;
+  if (max === 0) return "None on record";
+  return c.adsOnRecord && c.adsOnRecord.min !== c.adsOnRecord.max ? `About ${max} ads` : plural(max, "ad");
+}
 
 function SectionLabel({ children, hint }: { children: React.ReactNode; hint?: string }) {
   return (
-    <div className="flex items-baseline justify-between gap-2 mb-2">
+    // The hint drops under the heading when both don't fit, rather than squeezing the heading onto two lines
+    <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5 mb-2">
       <h3 className="text-[14px] font-semibold text-ink">{children}</h3>
       {hint && <span className="text-[12px] text-muted shrink-0">{hint}</span>}
+    </div>
+  );
+}
+
+/**
+ * A row of filter chips, each as wide as its words; the row wraps instead of running past the panel.
+ * Unpicked chips are plain text; the picked one sits on a pill (`pill`: a shade one step off the surface
+ * the row is on) that slides to it. The pills start on the cards' left edge, not outside it.
+ */
+function ChipRow<T extends string>({
+  items,
+  value,
+  onChange,
+  label,
+  layoutId,
+  pill,
+}: {
+  items: { id: T; label: string; count: number }[];
+  value: T;
+  onChange: (id: T) => void;
+  label: string;
+  layoutId: string;
+  pill: string;
+}) {
+  return (
+    <div role="group" aria-label={label} className="flex flex-wrap gap-x-0.5 gap-y-1">
+      {items.map((it) => {
+        const on = it.id === value;
+        return (
+          <button
+            key={it.id}
+            type="button"
+            aria-pressed={on}
+            onClick={() => onChange(it.id)}
+            className={`relative h-7 px-2.5 inline-flex items-center gap-1.5 rounded-full text-[13px] font-medium whitespace-nowrap cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-ink active:scale-[0.97] transition-[color,transform] duration-200 ${
+              on ? "text-ink" : "text-muted hover:text-ink"
+            }`}
+          >
+            {on && <motion.span layoutId={layoutId} transition={SLIDE} className={`absolute inset-0 rounded-full ${pill}`} aria-hidden="true" />}
+            <span className="relative">{it.label}</span>
+            <span className="relative text-[12px] tabular-nums text-muted">{it.count}</span>
+          </button>
+        );
+      })}
     </div>
   );
 }
@@ -196,8 +247,18 @@ export function IntelligenceSidebar({
   const listRef = useRef<HTMLDivElement>(null);
   const [openQuestion, setOpenQuestion] = useState<string | null>(null);
   const [answers, setAnswers] = useState<Record<string, QuickAnswer>>({});
-  const [adsView, setAdsView] = useState<"search" | "library">("search");
-  const [adGroup, setAdGroup] = useState<AdGroup>("competitor");
+  // Only the ad lists that have ads in them get a chip, competitors' first. With none at all, the Ads tab
+  // isn't shown (the founder's call, 2026-12-23: a "0 Ads" tile and empty lists read as broken).
+  const adGroups = (
+    [
+      { id: "competitor", label: "Competitors", count: intel.ads.competitor.length },
+      { id: "library", label: "Ad Library", count: intel.adLibrary.length },
+      { id: "other", label: "Other advertisers", count: intel.ads.other.length },
+      { id: "own", label: "Your ads", count: intel.ads.own.length },
+    ] satisfies { id: AdGroup; label: string; count: number }[]
+  ).filter((g) => g.count > 0);
+  const [adGroup, setAdGroup] = useState<AdGroup>(adGroups[0]?.id ?? "competitor");
+  const pickedGroup = adGroups.find((g) => g.id === adGroup) ?? adGroups[0];
   const [filter, setFilter] = useState<"all" | CompetitorCategory>("all");
   const [openScore, setOpenScore] = useState<string | null>(null);
   const [showNotes, setShowNotes] = useState(false);
@@ -351,18 +412,29 @@ export function IntelligenceSidebar({
     );
   };
 
+  // The Ads number is every ad behind the tab. Signed out, the lists aren't sent, so it's the count the
+  // server gives (competitors' ads), and the tab still goes when that's zero.
+  const adsTotal = intel.locked ? counts.ads : adGroups.reduce((n, g) => n + g.count, 0);
   const tabs: { id: Tab; count: number; label: string }[] = [
     { id: "questions", count: counts.questions, label: "Questions" },
-    { id: "ads", count: counts.ads, label: "Ads" },
+    ...(adsTotal > 0 ? [{ id: "ads" as const, count: adsTotal, label: "Ads" }] : []),
     { id: "competitors", count: counts.competitors, label: "Competitors" },
   ];
+  const searchAds: Record<Exclude<AdGroup, "library">, KeywordAdResult[]> = intel.ads;
 
-  const adGroups: { id: AdGroup; label: string; ads: KeywordAdResult[] }[] = [
-    { id: "competitor", label: "Competitors", ads: intel.ads.competitor },
-    { id: "other", label: "Other advertisers", ads: intel.ads.other },
-    { id: "own", label: "Your ads", ads: intel.ads.own },
-  ];
-  const searchCount = intel.searches.filter((s) => s.ok && s.purpose !== "ad_library" && s.purpose !== "market_evidence").length;
+  // Competitor filters: only kinds that have someone in them, and no row at all when "All" is the only real choice
+  const filters = (
+    [
+      { id: "all", label: "All", count: countFor("all") },
+      { id: "direct", label: "Direct", count: countFor("direct") },
+      { id: "indirect", label: "Indirect", count: countFor("indirect") },
+      { id: "marketplace", label: "Marketplaces", count: countFor("marketplace") },
+    ] satisfies { id: "all" | CompetitorCategory; label: string; count: number }[]
+  ).filter((f) => f.id === "all" || f.count > 0);
+
+  // The picked tab or chip: one shade off the surface it sits on. Beside the strategy that's the grey
+  // panel, so the panel's dark tile colour; on the Research tab's surface the tile colour is too faint.
+  const pill = inTab ? "bg-hover-strong" : "bg-field";
 
   return (
     <MotionConfig reducedMotion="user">
@@ -392,8 +464,13 @@ export function IntelligenceSidebar({
           {intel.market ? ` on Google ${intel.market.searchLocation.split(",")[0]}` : ""}.
         </p>
 
-        {/* Tabs as stat tiles; each number is the length of the list behind it. The white tile slides to the one picked. */}
-        <div className={`grid grid-cols-3 gap-1.5 mt-3 ${inTab ? "max-w-xl lg:grid-cols-1 lg:gap-2 lg:mt-5" : ""}`} role="tablist" aria-label="Search intel">
+        {/* Tabs as figures: each number is the length of the list behind it, always in full ink. The picked one
+            sits on a tile that slides to it; the others are plain text. The tiles start on the cards' left edge. */}
+        <div
+          className={`mt-3 grid gap-1 ${tabs.length === 2 ? "grid-cols-2" : "grid-cols-3"} ${inTab ? "max-w-xl lg:grid-cols-1 lg:mt-5" : ""}`}
+          role="tablist"
+          aria-label="Search intel"
+        >
           {tabs.map((t) => {
             const active = !intel.locked && tab === t.id;
             return (
@@ -406,15 +483,21 @@ export function IntelligenceSidebar({
                   setTab(t.id);
                   listRef.current?.scrollTo({ top: 0 });
                 }}
-                className={`relative rounded-lg px-2.5 py-2 text-left active:scale-[0.97] cursor-pointer ${
-                  inTab ? "lg:flex lg:items-baseline lg:gap-3 lg:px-4 lg:py-3" : ""
-                } ${active ? PICKED : UNPICKED}`}
+                className={`group relative rounded-lg px-2 py-2 text-left cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-ink active:scale-[0.97] transition-transform duration-200 ${
+                  inTab ? "lg:flex lg:items-baseline lg:gap-3 lg:py-2.5" : ""
+                }`}
               >
-                {active && <motion.span layoutId="intel-tab" transition={SLIDE} className="absolute inset-0 rounded-lg bg-ink" aria-hidden="true" />}
-                <span className={`relative block text-[17px] font-semibold leading-none tabular-nums ${inTab ? "lg:w-8 lg:text-[20px]" : ""}`}>
+                {active && <motion.span layoutId="intel-tab" transition={SLIDE} className={`absolute inset-0 rounded-lg ${pill}`} aria-hidden="true" />}
+                <span className={`relative block text-[18px] font-semibold leading-none tabular-nums text-ink ${inTab ? "lg:w-8 lg:text-[20px]" : ""}`}>
                   <Counter value={t.count} fontSize="1em" fade={0} />
                 </span>
-                <span className={`relative block text-[12px] mt-1 leading-none ${inTab ? "lg:mt-0 lg:text-[14px] lg:font-medium" : ""}`}>{t.label}</span>
+                <span
+                  className={`relative block mt-1.5 text-[12px] leading-none transition-colors duration-200 ${
+                    active ? "text-ink" : "text-muted group-hover:text-soft"
+                  } ${inTab ? "lg:mt-0 lg:text-[14px] lg:font-medium" : ""}`}
+                >
+                  {t.label}
+                </span>
               </button>
             );
           })}
@@ -579,77 +662,25 @@ export function IntelligenceSidebar({
             </>
           )}
 
-          {/* ═══ ADS ═══ */}
-          {tab === "ads" && (
+          {/* ═══ ADS ═══ (only when there are some: see adGroups) */}
+          {tab === "ads" && pickedGroup && (
             <>
-              <RubberSegment
-                items={[
-                  { value: "search", label: `On Google search (${intel.ads.competitor.length})` },
-                  { value: "library", label: `Ad Library (${adLibrary.length})` },
-                ]}
-                value={adsView}
-                onChange={(v) => setAdsView(v as "search" | "library")}
-                aria-label="Which ads"
-                size="sm"
-                radius={999}
-                trackColor="var(--c-well)"
-                thumbColor="var(--c-thumb)"
-                textColor="var(--c-soft)"
-                activeTextColor="var(--c-ink)"
-                className={inTab ? "w-full max-w-md" : "w-full"}
-              />
+              {adGroups.length > 1 && (
+                <ChipRow items={adGroups} value={pickedGroup.id} onChange={setAdGroup} label="Which ads" layoutId="intel-ad-group" pill={pill} />
+              )}
 
               <AnimatePresence mode="popLayout" initial={false}>
-              {adsView === "search" ? (
-                <motion.section key="search" {...SWAP} className="space-y-3">
-                  <div className="flex gap-1.5 overflow-x-auto pb-0.5 custom-scrollbar">
-                    {adGroups.map((g) => (
-                      <button
-                        key={g.id}
-                        onClick={() => setAdGroup(g.id)}
-                        className={`relative h-8 px-3.5 rounded-full text-[13px] font-medium shrink-0 active:scale-[0.97] cursor-pointer ${
-                          adGroup === g.id ? PICKED : UNPICKED
-                        }`}
-                      >
-                        {adGroup === g.id && (
-                          <motion.span layoutId="intel-ad-group" transition={SLIDE} className="absolute inset-0 rounded-full bg-ink" aria-hidden="true" />
-                        )}
-                        <span className="relative">
-                          {g.label} <span className="tabular-nums opacity-[max(0.6,var(--c-count))]">{g.ads.length}</span>
-                        </span>
-                      </button>
-                    ))}
-                  </div>
-
-                  <AnimatePresence mode="wait" initial={false}>
-                  {adGroups
-                    .filter((g) => g.id === adGroup)
-                    .map((g) => (
-                      <motion.div key={g.id} {...SWAP}>
-                      {g.ads.length === 0 ? (
-                        <Empty>
-                          {g.id === "competitor"
-                            ? `No competitor ads showed up on these ${plural(searchCount, "search")}. Ads change by time and place, so they may still advertise.`
-                            : g.id === "own"
-                              ? `None of ${possessive(companyName)} own ads showed up on these searches.`
-                              : "No other advertisers showed up."}
-                        </Empty>
-                      ) : (
-                        <div className="space-y-2">
-                          {g.id === "other" && (
-                            <p className="text-[12px] text-muted leading-relaxed">
-                              Advertisers on your buyers&apos; searches that we couldn&apos;t confirm as competitors.
-                            </p>
-                          )}
-                          {g.ads.map((ad) => (
-                            <SearchAdCard key={ad.id} ad={ad} />
-                          ))}
-                        </div>
-                      )}
-                      </motion.div>
-                    ))}
-                  </AnimatePresence>
-                  <p className="text-[12px] text-muted leading-relaxed">
+              {pickedGroup.id !== "library" ? (
+                <motion.section key={pickedGroup.id} {...SWAP} className="space-y-2">
+                  {pickedGroup.id === "other" && (
+                    <p className="text-[12px] text-muted leading-relaxed">
+                      Advertisers on your buyers&apos; searches that we couldn&apos;t confirm as competitors.
+                    </p>
+                  )}
+                  {searchAds[pickedGroup.id].map((ad) => (
+                    <SearchAdCard key={ad.id} ad={ad} />
+                  ))}
+                  <p className="pt-1 text-[12px] text-muted leading-relaxed">
                     Sponsored results we saw while searching. Seeing an ad shows it ran for that search, not its budget or results.
                   </p>
                 </motion.section>
@@ -659,21 +690,35 @@ export function IntelligenceSidebar({
                   <p className="text-[12px] text-muted leading-relaxed -mt-1 mb-2.5">
                     Recent ads Google has on record for each competitor, for any product, not only this category.
                   </p>
-                  {adLibrary.length === 0 ? (
-                    <Empty>
-                      {competitors.some((c) => c.transparencyStatus && c.transparencyStatus !== "not_verified")
-                        ? "Google's Ad Library had no ads on record for the competitors we checked."
-                        : "The Ad Library wasn't checked for this analysis."}
-                    </Empty>
-                  ) : (
-                    <div className="space-y-2.5">
+                  {/* Who was checked, and how many ads each has on record: the list below shows a few of them */}
+                  {(intel.adLibraryChecked ?? []).length > 0 && (
+                    <ul className="mb-3 rounded-lg bg-field divide-y divide-edge" aria-label="Competitors checked">
+                      {intel.adLibraryChecked.map((c) => {
+                        const has = (c.adsOnRecord?.max ?? 0) > 0;
+                        return (
+                          <li key={c.domain || c.name} className="flex items-start justify-between gap-3 px-3 py-2">
+                            <span className="min-w-0">
+                              <span className="block text-[13px] font-medium text-ink truncate">{c.name}</span>
+                              {c.accounts.length > 0 && (
+                                <span className="block text-[12px] text-muted truncate">Ad account: {c.accounts.join(", ")}</span>
+                              )}
+                            </span>
+                            <span className={`shrink-0 text-[13px] tabular-nums ${has ? "font-medium text-ink" : "text-muted"}`}>{onRecordLabel(c)}</span>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  )}
+                  <div className="space-y-2.5">
                       {adLibrary.map((entry) => (
                         <div key={entry.id} className="rounded-lg bg-field p-3 space-y-2">
                           <div className="flex items-start justify-between gap-2">
                             <div className="min-w-0">
                               <p className="text-[13px] font-semibold text-ink truncate">{entry.competitorName}</p>
-                              {entry.advertiser && entry.advertiserMatchesCompetitor === false && (
-                                <p className="text-[12px] text-muted truncate">Run by {entry.advertiser}</p>
+                              {entry.advertiser && (entry.advertiserMatchesCompetitor === false || squash(entry.advertiser) !== squash(entry.competitorName)) && (
+                                <p className="text-[12px] text-muted truncate">
+                                  {entry.advertiserMatchesCompetitor === false ? "Run by" : "Ad account:"} {entry.advertiser}
+                                </p>
                               )}
                             </div>
                             <span className="shrink-0 px-1.5 py-0.5 rounded bg-line text-[12px] text-body capitalize">{entry.format} ad</span>
@@ -717,8 +762,7 @@ export function IntelligenceSidebar({
                           </div>
                         </div>
                       ))}
-                    </div>
-                  )}
+                  </div>
                 </motion.section>
               )}
               </AnimatePresence>
@@ -728,31 +772,9 @@ export function IntelligenceSidebar({
           {/* ═══ COMPETITORS ═══ */}
           {tab === "competitors" && (
             <>
-              <div className="flex gap-1.5 overflow-x-auto pb-0.5 custom-scrollbar">
-                {(
-                  [
-                    ["all", "All"],
-                    ["direct", "Direct"],
-                    ["indirect", "Indirect"],
-                    ["marketplace", "Marketplaces"],
-                  ] as const
-                ).map(([id, label]) => (
-                  <button
-                    key={id}
-                    onClick={() => setFilter(id)}
-                    className={`relative h-8 px-3.5 rounded-full text-[13px] font-medium shrink-0 active:scale-[0.97] cursor-pointer ${
-                      filter === id ? PICKED : UNPICKED
-                    }`}
-                  >
-                    {filter === id && (
-                      <motion.span layoutId="intel-filter" transition={SLIDE} className="absolute inset-0 rounded-full bg-ink" aria-hidden="true" />
-                    )}
-                    <span className="relative">
-                      {label} <span className="tabular-nums opacity-[max(0.6,var(--c-count))]">{countFor(id)}</span>
-                    </span>
-                  </button>
-                ))}
-              </div>
+              {filters.length > 2 && (
+                <ChipRow items={filters} value={filter} onChange={setFilter} label="Kind of competitor" layoutId="intel-filter" pill={pill} />
+              )}
 
               <AnimatePresence mode="wait" initial={false}>
               <motion.div key={filter} {...SWAP}>
@@ -772,29 +794,25 @@ export function IntelligenceSidebar({
                         <div className="flex items-start justify-between gap-2">
                           <div className="min-w-0">
                             <h4 className="text-[14px] font-semibold text-ink truncate">{comp.name}</h4>
-                            <div className="flex items-center gap-1.5 text-[12px] text-muted mt-0.5 flex-wrap">
-                              <span>{CATEGORY_LABEL[comp.category || ""] || "Competitor"}</span>
+                            <div className="flex items-center gap-1.5 text-[12px] text-muted mt-0.5 min-w-0">
+                              <span className="shrink-0">{CATEGORY_LABEL[comp.category || ""] || "Competitor"}</span>
                               {site && (
                                 <>
-                                  <span>·</span>
+                                  <span aria-hidden="true">·</span>
                                   <a
                                     href={site.startsWith("http") ? site : `https://${site}`}
                                     target="_blank"
                                     rel="noopener noreferrer"
-                                    className="hover:text-ink inline-flex items-center gap-0.5"
+                                    className="hover:text-ink inline-flex items-center gap-0.5 min-w-0"
                                   >
-                                    {domainOf(site)}
-                                    <ExternalLink className="w-2.5 h-2.5" />
+                                    <span className="truncate">{domainOf(site)}</span>
+                                    <ExternalLink className="w-2.5 h-2.5 shrink-0" />
                                   </a>
                                 </>
                               )}
-                              {runsAds && (
-                                <>
-                                  <span>·</span>
-                                  <span className="text-body">Runs Google ads</span>
-                                </>
-                              )}
                             </div>
+                            {/* On its own line: tacked onto the line above, it wrapped and left a "·" hanging */}
+                            {runsAds && <p className="text-[12px] text-body mt-0.5">Runs Google ads</p>}
                           </div>
                           <button
                             onClick={() => setOpenScore(detailsOpen ? null : key)}

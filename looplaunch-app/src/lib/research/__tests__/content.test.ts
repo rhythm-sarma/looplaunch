@@ -159,6 +159,7 @@ describe("runContentResearch", () => {
   const serp = (overrides: Partial<SerpApiClient> = {}): SerpApiClient => ({
     googleSearch: async () => ({ ok: false, kind: "not_configured", message: "" }),
     adLibrary: async () => ({ ok: false, kind: "not_configured", message: "" }),
+    adLibraryByAdvertisers: async () => ({ ok: false, kind: "not_configured", message: "" }),
     resolveLocation: async () => null,
     trends: async (_q, _m, range) => ok(parseTrends(fixture(range === "today 12-m" ? "trends-12m" : "trends-7d"))),
     trendsRelated: async () => ok(parseTrendsRelated(fixture("trends-related"))),
@@ -230,6 +231,7 @@ describe("startContentResearch", () => {
         serp: {
           googleSearch: async () => ({ ok: false, kind: "not_configured", message: "" }),
           adLibrary: async () => ({ ok: false, kind: "not_configured", message: "" }),
+          adLibraryByAdvertisers: async () => ({ ok: false, kind: "not_configured", message: "" }),
           resolveLocation: async () => null,
           trends: async (_q, _m, range) => ok(parseTrends(fixture(range === "today 12-m" ? "trends-12m" : "trends-7d"))),
           trendsRelated: async () => ok(parseTrendsRelated(fixture("trends-related"))),
@@ -260,6 +262,7 @@ describe("Loopy's research brief", () => {
         serp: {
           googleSearch: async () => ({ ok: false, kind: "not_configured", message: "" }),
           adLibrary: async () => ({ ok: false, kind: "not_configured", message: "" }),
+          adLibraryByAdvertisers: async () => ({ ok: false, kind: "not_configured", message: "" }),
           resolveLocation: async () => null,
           trends: async (_q, _m, range) => ({ ok: true, data: parseTrends(fixture(range === "today 12-m" ? "trends-12m" : "trends-7d")), fromCache: false, fetchedAt: NOW.toISOString() }),
           trendsRelated: async () => ({ ok: true, data: parseTrendsRelated(fixture("trends-related")), fromCache: false, fetchedAt: NOW.toISOString() }),

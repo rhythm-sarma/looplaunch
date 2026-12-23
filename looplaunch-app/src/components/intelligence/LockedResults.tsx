@@ -14,12 +14,13 @@ interface LockedResultsProps {
 
 /** The research is done but the visitor is signed out: what was found, in numbers, and a way to log in. */
 export function LockedResults({ companyName, counts, onLogIn }: LockedResultsProps) {
+  // No ads found: the figure isn't shown at all, as in the Search intel panel ("0 ads" reads as broken)
   const found = counts
     ? [
-        { n: counts.competitors, label: counts.competitors === 1 ? "competitor" : "competitors" },
-        { n: counts.ads, label: counts.ads === 1 ? "ad" : "ads" },
-        { n: counts.questions, label: counts.questions === 1 ? "buyer question" : "buyer questions" },
-      ]
+        { key: "competitors", n: counts.competitors, label: counts.competitors === 1 ? "competitor" : "competitors" },
+        { key: "ads", n: counts.ads, label: counts.ads === 1 ? "ad" : "ads" },
+        { key: "questions", n: counts.questions, label: counts.questions === 1 ? "buyer question" : "buyer questions" },
+      ].filter((f) => f.key !== "ads" || f.n > 0)
     : [];
 
   return (
@@ -39,10 +40,13 @@ export function LockedResults({ companyName, counts, onLogIn }: LockedResultsPro
       </p>
 
       {found.length > 0 && (
-        <ul className="mt-8 grid w-full max-w-md grid-cols-3 gap-2" aria-label="What the research found">
+        <ul
+          className={`mt-8 grid w-full gap-2 ${found.length === 2 ? "max-w-xs grid-cols-2" : "max-w-md grid-cols-3"}`}
+          aria-label="What the research found"
+        >
           {found.map((f, i) => (
             <motion.li
-              key={f.label}
+              key={f.key}
               initial={{ opacity: 0, y: 8 }}
               animate={{ opacity: 1, y: 0 }}
               transition={{ delay: 0.15 + i * 0.08, duration: 0.35 }}

@@ -5,7 +5,15 @@ import { createPortal } from "react-dom";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { AtSign, CircleAlert, Copy, ImagePlus, RotateCcw, Sparkles, UserRoundCheck, X } from "lucide-react";
 import { PROFILE_PARTS, VISIBLE_CHARS, captionText } from "@/lib/intelligence/instagram";
-import type { InstagramProfile } from "@/lib/intelligence/instagram-profile";
+import {
+  mergeProfile,
+  photoCrop,
+  whereFrom,
+  type InstagramProfile,
+  type MergedProfile,
+  type PhotoBox,
+  type ScreenDetails,
+} from "@/lib/intelligence/instagram-profile";
 import type { HookOption, ProfileScore, ScoredProfile, ScriptCaption } from "@/lib/intelligence/types";
 import LatticeLoader from "@/components/reactbits/LatticeLoader";
 import { LiquidHeart } from "@/components/ui/LiquidHeart";
@@ -513,13 +521,46 @@ async function topsForReading(files: File[]): Promise<Blob[]> {
   return Promise.all(files.map(shrink));
 }
 
+/**
+ * The profile photo cut out of the image sent for reading, as a small round picture (a data: URL, kept
+ * only on this page). Undefined when the box isn't believable or the image can't be drawn (HEIC).
+ */
+async function cutOutPhoto(image: Blob | undefined, box: PhotoBox["box"]): Promise<string | undefined> {
+  if (!image) return undefined;
+  try {
+    const bitmap = await createImageBitmap(image);
+    const crop = photoCrop(box, bitmap.width, bitmap.height);
+    if (!crop) {
+      bitmap.close();
+      return undefined;
+    }
+    const size = Math.min(150, crop.size);
+    const canvas = document.createElement("canvas");
+    canvas.width = canvas.height = size;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return undefined;
+    ctx.beginPath();
+    ctx.arc(size / 2, size / 2, size / 2, 0, Math.PI * 2);
+    ctx.clip();
+    ctx.drawImage(bitmap, crop.x, crop.y, crop.size, crop.size, 0, 0, size, size);
+    bitmap.close();
+    return canvas.toDataURL("image/png");
+  } catch {
+    return undefined;
+  }
+}
+
 /** What Loopy read off the screenshots, and the profile found for it (/api/intelligence/profile/read) */
 interface ScreenshotRead {
   username?: string;
   fullName?: string;
+  /** What the screenshot showed besides the username */
+  seen?: ScreenDetails;
   profile?: InstagramProfile;
   /** The lookup failed, so the card shows what the screenshot gave */
   problem?: "notFound" | "blocked";
+  /** The photo cut out of the screenshot */
+  picture?: string;
 }
 
 export function ProfileScoreCard({
@@ -563,13 +604,17 @@ export function ProfileScoreCard({
     setReading("busy");
     try {
       const form = new FormData();
-      for (const image of await topsForReading(files)) form.append("images", image);
+      const sent = await topsForReading(files);
+      for (const image of sent) form.append("images", image);
       const res = await fetch("/api/intelligence/profile/read", { method: "POST", body: form });
       const data = (await res.json().catch(() => ({}))) as ScreenshotRead & { error?: string };
       if (!res.ok) throw new Error(data.error || "Please try again in a moment.");
+      // The photo's place is in the very image that was sent
+      const photo = data.seen?.photo;
+      const picture = photo ? await cutOutPhoto(sent[photo.image], photo.box) : undefined;
       setReading("done");
       await new Promise((done) => window.setTimeout(done, 400));
-      setRead({ username: data.username, fullName: data.fullName, profile: data.profile, problem: data.problem });
+      setRead({ username: data.username, fullName: data.fullName, seen: data.seen, profile: data.profile, problem: data.problem, picture });
     } catch (err) {
       toast("Couldn't read your screenshot", { description: err instanceof Error ? err.message : "Please try again.", tone: "error" });
     } finally {
@@ -844,9 +889,8 @@ export function ProfileScoreCard({
                   </>
                 ) : read.username ? (
                   <IsThisYou
-                    profile={read.profile ?? { username: read.username, fullName: read.fullName, from: "screenshot" }}
+                    profile={mergeProfile(read.username, read.seen ?? { fullName: read.fullName }, read.profile, read.picture)}
                     problem={read.problem}
-                    thumb={previews[0]}
                     state={scoring}
                     onYes={() => scoreIt(read.username)}
                     onNo={notMe}
@@ -934,28 +978,22 @@ function WhoseProfile({ profile }: { profile?: ScoredProfile }) {
   );
 }
 
-/** The profile Loopy read off the screenshot: Instagram's copy, or just what the screenshot showed. */
-type CardProfile = Omit<InstagramProfile, "from"> & { from: InstagramProfile["from"] | "screenshot" };
-
 /** The profile whose username Loopy read off the screenshot, to confirm before anything is scored. */
 function IsThisYou({
   profile,
   problem,
-  thumb,
   state,
   onYes,
   onNo,
 }: {
-  profile: CardProfile;
-  /** Why Instagram's copy is missing, when the card shows only what the screenshot gave */
+  /** The screenshot's details first, the looked-up copy for the gaps (mergeProfile) */
+  profile: MergedProfile;
+  /** Why the looked-up copy is missing, when the card shows only what the screenshot gave */
   problem?: ScreenshotRead["problem"];
-  /** The first screenshot, shown in place of the profile photo when Instagram's copy is missing */
-  thumb?: string;
   state: ProgressState;
   onYes: () => void;
   onNo: () => void;
 }) {
-  const fromScreenshot = profile.from === "screenshot";
   const counts = [
     [profile.posts, "posts"],
     [profile.followers, "followers"],
@@ -968,23 +1006,20 @@ function IsThisYou({
         Is this you?
       </h3>
       <div className="mt-3 flex items-center gap-3.5 min-w-0">
-        {fromScreenshot && thumb ? (
-          // eslint-disable-next-line @next/next/no-img-element
-          <img src={thumb} alt="" className="h-16 w-12 shrink-0 rounded-[6px] object-cover object-top" style={{ boxShadow: `0 0 0 1.5px ${fade(LINE.pink, 70)}` }} />
-        ) : (
-          <Avatar picture={profile.picture} label={profile.fullName || profile.username} size={56} />
-        )}
+        <Avatar picture={profile.picture} label={profile.fullName || profile.username} size={56} />
         <div className="min-w-0">
           <p className="text-[17px] font-semibold text-ink break-all">@{profile.username}</p>
           {profile.fullName && <p className="mt-0.5 text-[15px] text-body break-words">{profile.fullName}</p>}
         </div>
       </div>
-      {fromScreenshot ? (
-        <p className="mt-3 text-[14px] leading-relaxed text-soft text-pretty">
-          {problem === "notFound" ? "Instagram didn't show us this profile" : "Instagram didn't let us in just now"}, so this is what your screenshot shows.
+      <p className={`mt-3 text-[15px] leading-relaxed whitespace-pre-line line-clamp-4 break-words ${profile.bio ? "text-ink" : "text-muted"}`}>
+        {profile.bio || (profile.noBio === "empty" ? "No bio" : "Couldn't read your bio from here")}
+      </p>
+      {/* As written, not a link: it's their own, and the app never opens addresses it read */}
+      {profile.link && (
+        <p className="mt-1 text-[14px] font-medium break-all" style={{ color: MARK.blue }}>
+          {profile.link}
         </p>
-      ) : (
-        <p className={`mt-3 text-[15px] leading-relaxed whitespace-pre-line line-clamp-4 ${profile.bio ? "text-ink" : "text-muted"}`}>{profile.bio || "No bio yet."}</p>
       )}
       {counts.length > 0 && (
         <p className="mt-2.5 flex flex-wrap gap-x-4 gap-y-1 text-[14px] text-soft">
@@ -995,7 +1030,7 @@ function IsThisYou({
           ))}
         </p>
       )}
-      {profile.from === "google" && <p className="mt-2 text-[13px] text-muted">From Google&apos;s copy of your profile, so it may be a few days old.</p>}
+      <p className="mt-2 text-[13px] text-muted text-pretty">{whereFrom(profile, problem)}</p>
       <div className="mt-4 flex flex-wrap items-center gap-2.5">
         <ProgressButton
           state={state}

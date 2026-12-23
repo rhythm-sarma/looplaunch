@@ -7,6 +7,7 @@
  * ads are sorted into competitor / other / own by domain, and the per-category limits apply.
  */
 
+import { nameKey } from "../research/advertiser-match";
 import { classifyAds, selectAds } from "../research/ads";
 import { researchConfig } from "../research/config";
 import { stripDashes } from "./humanize";
@@ -106,6 +107,17 @@ export function buildSearchIntelView(
     .flatMap((c) => (c.creatives || []).map((cr) => libraryEntry(cr, c.name, c.domain || "")))
     .slice(0, limits.maxAds);
 
+  // Who was checked in the Ad Library, and how many ads Google has on record for each.
+  const adLibraryChecked: SearchIntelView["adLibraryChecked"] = shown
+    .filter((c) => c.transparencyStatus && c.transparencyStatus !== "not_verified")
+    .map((c) => ({
+      name: c.name,
+      domain: c.domain,
+      status: c.transparencyStatus!,
+      adsOnRecord: c.adsOnRecord ?? (c.creatives?.length ? { min: c.creatives.length, max: c.creatives.length } : undefined),
+      accounts: [...new Set((c.adAccounts || []).map((a) => a.name).filter((n) => nameKey(n) !== nameKey(c.name)))].slice(0, 3),
+    }));
+
   const questions = (market?.peopleAlsoAsk || []).slice(0, limits.maxQuestions).map((q, i) => ({
     id: q.id || `q_legacy_${i}`,
     question: q.question,
@@ -147,6 +159,7 @@ export function buildSearchIntelView(
     totalSearches: searches.length,
     market: research?.market,
     ...(options.locked ? empty : full),
+    adLibraryChecked: options.locked ? [] : adLibraryChecked,
     searches: options.locked ? [] : searches,
     organic: options.locked ? [] : organic,
     shopping: options.locked ? [] : (market?.shoppingResults || []).slice(0, 4),

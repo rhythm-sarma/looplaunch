@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
-import { createMemoryCache } from "../cache";
+import { createMemoryCache, type ResearchCache } from "../cache";
 import { researchConfig } from "../config";
 import { ResearchLedger } from "../ledger";
 import { resolveMarket } from "../market";
@@ -88,12 +88,54 @@ describe("SerpApi client", () => {
     assert.ok(!result.ok && result.kind === "quota");
   });
 
-  test("'no results' is an empty success, and it's cached", async () => {
+  test("a blank Google page is asked once more past SerpApi's cache, then is an empty success kept briefly", async () => {
     const { client, urls, market, ledger } = await setup(() => ({ status: 200, body: { error: "Google hasn't returned any results for this query." } }));
     const result = await client.googleSearch("zzqx obscure", market, { ledger, purpose: "competitor_discovery" });
     assert.ok(result.ok && result.data.ads.length === 0 && result.data.organic.length === 0);
+    assert.equal(urls.length, 2, "asked twice");
+    assert.equal(urls[0].searchParams.get("no_cache"), null);
+    assert.equal(urls[1].searchParams.get("no_cache"), "true", "the second ask skips SerpApi's own cache");
     await client.googleSearch("zzqx obscure", market, { ledger, purpose: "competitor_discovery" });
-    assert.equal(urls.length, 1);
+    assert.equal(urls.length, 2, "within the hour the blank is reused, not paid for again");
+    assert.equal(ledger.counts("serpapi").network, 2, "both paid asks are in the ledger");
+  });
+
+  test("a blank page that comes back with results the second time is kept as normal", async () => {
+    let asks = 0;
+    const { client, urls, market, ledger } = await setup(() => (++asks === 1 ? { status: 200, body: {} } : { status: 200, body: googleBody }));
+    const result = await client.googleSearch("park avenue perfumes and deodorants", market, { ledger, purpose: "competitor_ads" });
+    assert.ok(result.ok && result.data.organic.length === 1 && result.data.ads.length === 1);
+    await client.googleSearch("park avenue perfumes and deodorants", market, { ledger, purpose: "competitor_ads" });
+    assert.equal(urls.length, 2);
+  });
+
+  test("a blank page saved for days (before blanks were kept briefly) is asked again once it's an hour old", async () => {
+    const twoHoursAgo = new Date(Date.now() - 2 * 3_600_000).toISOString();
+    const blank = { ads: [], peopleAlsoAsk: [], organic: [], shopping: [], local: [] };
+    const cache: ResearchCache = {
+      get: async <T>() => ({ value: blank as T, fetchedAt: twoHoursAgo }),
+      set: async <T>(_key: string, _meta: unknown, value: T) => ({ value, fetchedAt: new Date().toISOString() }),
+    };
+    const { fetchImpl, urls } = scriptedFetch(() => ({ status: 200, body: googleBody }));
+    const client = createSerpApiClient({ apiKey: "k", cache, config: researchConfig(), fetchImpl, sleep: async () => {} });
+    const ledger = new ResearchLedger(undefined, {});
+    const result = await client.googleSearch("park avenue perfumes and deodorants", await resolveMarket(profile()), { ledger, purpose: "competitor_ads" });
+    assert.equal(urls.length, 1, "the stale blank wasn't reused");
+    assert.ok(result.ok && !result.fromCache && result.data.organic.length === 1);
+  });
+
+  test("Ad Library by ad account sends the account IDs and reads the total", async () => {
+    const { client, urls, ledger } = await setup(() => ({
+      status: 200,
+      body: { search_information: { total_results: 207 }, ad_creatives: [{ ad_creative_id: "CR1", advertiser: "MCNROE CONSUMER PRODUCTS PVT LTD", advertiser_id: "AR2", format: "image" }] },
+    }));
+    const india = await resolveMarket(profile({ country: "India" }));
+    const result = await client.adLibraryByAdvertisers(["AR2", "AR1", "AR2"], india, { ledger, purpose: "ad_library" });
+    assert.equal(urls[0].searchParams.get("advertiser_id"), "AR1,AR2");
+    assert.equal(urls[0].searchParams.get("region"), "2356");
+    assert.equal(urls[0].searchParams.get("text"), null);
+    assert.ok(result.ok && result.data.creatives[0].advertiserId === "AR2");
+    assert.deepEqual(result.ok && result.data.total, { min: 207, max: 207 });
   });
 
   test("no API key: typed failure without any request", async () => {

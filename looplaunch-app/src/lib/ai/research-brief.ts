@@ -75,14 +75,30 @@ export function buildResearchBrief(input: {
     if (other.length) lines.push(`• Other advertisers on these searches, not confirmed competitors: ${other.slice(0, 6).join(", ")}.`);
   }
 
-  const library = competitors.filter((c) => (c.creatives || []).length > 0);
+  // Every competitor whose Ad Library record was checked, including those with none on record.
+  const library = competitors.filter(
+    (c) => (c.creatives || []).length > 0 || c.transparencyStatus === "no_ads_found" || c.transparencyStatus === "verified_has_ads"
+  );
   if (library.length) {
-    lines.push("", "Google Ads Transparency Center records (the ad's words aren't available; formats and dates are):");
+    lines.push(
+      "",
+      "Google Ads Transparency Center (ads each competitor has on record in this market, for any product; the ad's words aren't available; TV, Instagram and shopping-app ads aren't in it):"
+    );
     for (const c of library) {
       const creatives = c.creatives || [];
+      const total = c.adsOnRecord?.max ?? creatives.length;
+      if (total === 0) {
+        lines.push(`• ${c.name}: no ads on record.`);
+        continue;
+      }
+      const count = c.adsOnRecord && c.adsOnRecord.min !== c.adsOnRecord.max ? `about ${total}` : `${total}`;
+      const accounts = [...new Set((c.adAccounts || []).map((a) => a.name))].slice(0, 2).join(", ");
       const formats = [...new Set(creatives.map((cr) => cr.format))].join(", ");
       const lastShown = creatives.map((cr) => cr.lastShownAt).filter(Boolean).sort().pop();
-      lines.push(`• ${c.name}: ${creatives.length} ad record${creatives.length === 1 ? "" : "s"} kept (${formats}); most recently shown ${day(lastShown)}.`);
+      lines.push(
+        `• ${c.name}: ${count} ad${total === 1 ? "" : "s"} on record${accounts ? ` (ad account: ${accounts})` : ""}` +
+          `${creatives.length ? `; ${creatives.length} kept (${formats}), most recently shown ${day(lastShown)}` : ""}.`
+      );
     }
   }
 

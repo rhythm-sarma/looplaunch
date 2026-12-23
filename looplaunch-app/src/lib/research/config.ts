@@ -14,8 +14,18 @@ export interface ResearchConfig {
   maxDiscoveryQueries: number;
   /** Extra Google searches aimed at competitor ads */
   maxAdQueries: number;
-  /** Ads Transparency Center lookups, one per competitor */
+  /**
+   * Competitors whose Ad Library record is checked (direct first, then indirect). Each is
+   * looked up by company name, brand name and website on Google's free Transparency Center site.
+   */
+  maxAdLibraryCompetitors: number;
+  /**
+   * Paid SerpApi Ad Library lookups, used only when Google's free site refuses or fails
+   * (1 credit each unless cached): a competitor's website, or its ad accounts.
+   */
   maxAdLibraryLookups: number;
+  /** How long ad account names found by name are reused (accounts rarely change) */
+  advertiserCacheTtlHours: number;
   /** Retries per failed provider request (429, 5xx, network) */
   maxRetries: number;
   /** How long provider results are reused before searching again */
@@ -40,7 +50,9 @@ export function researchConfig(overrides: Partial<ResearchConfig> = {}): Researc
     maxCompetitors: intFromEnv("MAX_INITIAL_COMPETITORS", 10, 1, 30),
     maxDiscoveryQueries: intFromEnv("MAX_COMPETITOR_DISCOVERY_QUERIES", 2, 1, 6),
     maxAdQueries: intFromEnv("MAX_AD_SEARCH_QUERIES", 3, 0, 6),
-    maxAdLibraryLookups: intFromEnv("MAX_AD_LIBRARY_LOOKUPS", 2, 0, 6),
+    maxAdLibraryCompetitors: intFromEnv("MAX_AD_LIBRARY_COMPETITORS", 5, 0, 10),
+    maxAdLibraryLookups: intFromEnv("MAX_AD_LIBRARY_LOOKUPS", 4, 0, 10),
+    advertiserCacheTtlHours: intFromEnv("ADVERTISER_CACHE_TTL_HOURS", 24 * 30, 0, 24 * 90),
     maxRetries: intFromEnv("MAX_RESEARCH_RETRIES", 1, 0, 3),
     cacheTtlHours: intFromEnv("RESEARCH_CACHE_TTL_HOURS", 72, 0, 24 * 30),
     searchEngine: process.env.SERPAPI_SEARCH_ENGINE === "google" ? "google" : "google_ads",

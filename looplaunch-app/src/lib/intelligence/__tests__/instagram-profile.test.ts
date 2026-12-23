@@ -2,8 +2,23 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { beforeEach, describe, test } from "node:test";
-import { fetchPicture, findInstagramProfile, forgetLookups } from "../instagram-lookup";
-import { cleanHandleRead, decodeEntities, handleFrom, inlineImage, normaliseHandle, pageHasEnough, profileAsText, readProfilePage, readSearchResults } from "../instagram-profile";
+import { fetchPicture, findInstagramProfile, forgetLookups, rememberSeen, seenFor } from "../instagram-lookup";
+import {
+  cleanHandleRead,
+  decodeEntities,
+  handleFrom,
+  inlineImage,
+  mergeProfile,
+  normaliseHandle,
+  pageHasEnough,
+  photoCrop,
+  profileAsText,
+  profileForScoring,
+  readProfilePage,
+  readSearchResults,
+  whereFrom,
+  type InstagramProfile,
+} from "../instagram-profile";
 
 // Real Instagram profile pages fetched on 22 Dec 2026 with a plain client, trimmed to their head
 // (the tags are in the first 10 KB). "not-found" is a made-up handle; "walled" is @nike asked for
@@ -89,6 +104,183 @@ describe("the username Loopy reads off a screenshot", () => {
   test("a long name is cut to 64 characters", () => {
     const read = cleanHandleRead({ username: "nike", name: "N".repeat(80) });
     assert.equal(read.fullName?.length, 64);
+  });
+});
+
+// The founder's case on 23 Dec 2026: Instagram refused Render, Google's copy had stale counts and
+// no bio or picture, while their screenshot showed everything.
+const WILD_STONE_READ = {
+  username: "wildstoneofficial",
+  name: "Wild Stone",
+  bio: "The ultimate destination for all-new, irresistible Oud fragrances.\n#LogTohNoticeKarenge",
+  link: "wildstone.in",
+  posts: "2,392",
+  followers: "234K",
+  following: "4",
+  photo: { box_2d: [244, 41, 448, 262] },
+};
+const WILD_STONE_GOOGLE: InstagramProfile = { username: "wildstoneofficial", fullName: "Wild Stone", posts: "2392", followers: "233K", following: "5", from: "google" };
+
+describe("what else Loopy reads off the screenshot", () => {
+  test("the founder's screenshot: bio with its line break, link, counts as written, the photo's place", () => {
+    assert.deepEqual(cleanHandleRead(WILD_STONE_READ), {
+      username: "wildstoneofficial",
+      fullName: "Wild Stone",
+      bio: "The ultimate destination for all-new, irresistible Oud fragrances.\n#LogTohNoticeKarenge",
+      link: "wildstone.in",
+      posts: "2,392",
+      followers: "234K",
+      following: "4",
+      photo: { image: 0, box: [244, 41, 448, 262] },
+    });
+  });
+
+  test("a bio keeps its lines but loses stray spaces, Windows line ends, empty runs and Instagram's '… more'", () => {
+    assert.equal(cleanHandleRead({ bio: "  Hoodies,  numbered. \r\n\r\n\r\n Made in Jaipur  " }).bio, "Hoodies, numbered.\n\nMade in Jaipur");
+    assert.equal(cleanHandleRead({ bio: "Small-batch hoodies for people who... more" }).bio, "Small-batch hoodies for people who…");
+    assert.equal(cleanHandleRead({ bio: "B".repeat(400) }).bio, `${"B".repeat(300)}…`);
+  });
+
+  test("a model's words for 'no bio' or 'no link' are never taken as one", () => {
+    for (const word of ["null", "None", "N/A", "No bio", "empty", "not visible", "", "   "]) {
+      assert.equal(cleanHandleRead({ bio: word, link: word }).bio, undefined, word);
+      assert.equal(cleanHandleRead({ bio: word, link: word }).link, undefined, word);
+    }
+    assert.equal(cleanHandleRead({ bio: 42, link: ["shop.in"] }).bio, undefined);
+  });
+
+  test("a link is one line that looks like an address, shown as written without https://", () => {
+    assert.equal(cleanHandleRead({ link: "https://linktr.ee/threadandtonic" }).link, "linktr.ee/threadandtonic");
+    assert.equal(cleanHandleRead({ link: "shop.in and 2 more" }).link, "shop.in and 2 more");
+    assert.equal(cleanHandleRead({ link: "Order now" }).link, undefined, "not an address");
+    assert.equal(cleanHandleRead({ link: `a.co/${"x".repeat(120)}` }).link, undefined, "too long to be the one under a bio");
+  });
+
+  test("counts as Instagram writes them; a plain number is taken as it is; anything else is dropped", () => {
+    const read = cleanHandleRead({ posts: "1,684", followers: "289 m", following: 273 });
+    assert.deepEqual([read.posts, read.followers, read.following], ["1,684", "289M", "273"]);
+    for (const bad of ["many", "-5", "12 posts", "1.5 lakh", 2.5, -1, null]) assert.equal(cleanHandleRead({ followers: bad }).followers, undefined, String(bad));
+  });
+
+  test("the photo's place: which image counts from 1 in the reply and 0 after; a missing one means the first", () => {
+    assert.deepEqual(cleanHandleRead({ photo: { box_2d: [100, 50, 300, 250], image: 2 } }, 2).photo, { image: 1, box: [100, 50, 300, 250] });
+    assert.deepEqual(cleanHandleRead({ photo: [100.4, 50.6, 300, 250] }).photo, { image: 0, box: [100, 51, 300, 250] }, "a bare box, rounded");
+    assert.equal(cleanHandleRead({ photo: { box_2d: [100, 50, 300, 250], image: 2 } }, 1).photo, undefined, "an image that wasn't sent");
+    assert.equal(cleanHandleRead({ photo: { box_2d: [100, 50, 300, 250], image: 0 } }, 2).photo, undefined);
+  });
+
+  test("boxes out of range, back to front, specks or not numbers are dropped", () => {
+    for (const box of [[-10, 50, 300, 250], [100, 50, 300, 1200], [300, 50, 100, 250], [100, 250, 300, 50], [100, 50, 110, 250], [100, 50, 300, 60], [100, "50", 300, 250], [100, 50, 300], [NaN, 50, 300, 250]]) {
+      assert.equal(cleanHandleRead({ photo: { box_2d: box } }).photo, undefined, JSON.stringify(box));
+    }
+    assert.equal(cleanHandleRead({ photo: null }).photo, undefined);
+  });
+});
+
+describe("cutting the photo out of the screenshot", () => {
+  // The founder's box in the image the page sends: a phone screenshot's top half at 768 wide
+  test("a square box gives a square a little inside it, within the image", () => {
+    const crop = photoCrop([244, 41, 448, 262], 768, 831);
+    assert.ok(crop);
+    assert.ok(crop.size >= 150 && crop.size <= 170, String(crop.size));
+    assert.ok(crop.x >= 31 && crop.x + crop.size <= 202, JSON.stringify(crop));
+    assert.ok(crop.y >= 202 && crop.y + crop.size <= 373, JSON.stringify(crop));
+  });
+
+  test("not roughly square once the image's own shape is counted: dropped", () => {
+    assert.equal(photoCrop([244, 41, 448, 262], 768, 1600), null, "the same box in a much taller image is twice as wide as high");
+    assert.equal(photoCrop([100, 100, 400, 200], 1000, 1000), null);
+  });
+
+  test("too small to show, or an image with no size: dropped", () => {
+    assert.equal(photoCrop([100, 100, 130, 130], 1000, 1000), null, "30 px");
+    assert.equal(photoCrop([100, 100, 300, 300], 0, 0), null);
+  });
+
+  test("a box at the very edge stays inside the image", () => {
+    const crop = photoCrop([0, 0, 200, 200], 500, 500);
+    assert.deepEqual(crop, { x: 5, y: 5, size: 90 });
+    const corner = photoCrop([900, 900, 1000, 1000], 1000, 1000);
+    assert.ok(corner && corner.x + corner.size <= 1000 && corner.y + corner.size <= 1000);
+  });
+});
+
+describe("the 'Is this you?' card: the screenshot first", () => {
+  const seen = cleanHandleRead(WILD_STONE_READ);
+
+  test("the founder's case: the screenshot's bio, link, counts and photo; none of Google's stale counts", () => {
+    const m = mergeProfile("wildstoneofficial", seen, WILD_STONE_GOOGLE, "data:image/png;base64,AAAA");
+    assert.equal(m.bio, WILD_STONE_READ.bio);
+    assert.equal(m.link, "wildstone.in");
+    assert.deepEqual([m.posts, m.followers, m.following], ["2,392", "234K", "4"]);
+    assert.equal(m.picture, "data:image/png;base64,AAAA");
+    assert.equal(m.noBio, undefined);
+    assert.deepEqual(m.sources, ["screenshot"]);
+    assert.equal(m.oldCounts, false);
+    assert.equal(whereFrom(m), "From your screenshot.");
+  });
+
+  test("Google's counts never sit beside the screenshot's, even for a count the screenshot missed", () => {
+    const m = mergeProfile("wildstoneofficial", { followers: "234K" }, WILD_STONE_GOOGLE);
+    assert.deepEqual([m.posts, m.followers, m.following], [undefined, "234K", undefined]);
+  });
+
+  test("no counts on the screenshot: Google's, said to be possibly days old; no picture means the letter", () => {
+    const m = mergeProfile("wildstoneofficial", { fullName: "Wild Stone" }, WILD_STONE_GOOGLE);
+    assert.deepEqual([m.posts, m.followers, m.following], ["2392", "233K", "5"]);
+    assert.equal(m.picture, undefined);
+    assert.equal(m.noBio, "unknown", "Google's copy has no bio: we couldn't read it, not 'no bio'");
+    assert.deepEqual(m.sources, ["screenshot", "google"]);
+    assert.equal(whereFrom(m), "From your screenshot and Google's copy of your profile. The numbers may be a few days old.");
+  });
+
+  test("Instagram's own page fills each gap; its picture when none was cut out; 'No bio' only when it truly has none", () => {
+    const page: InstagramProfile = { username: "quiet.shop", fullName: "Quiet Shop", followers: "120", following: "80", posts: "12", picture: "data:image/jpeg;base64,BBBB", from: "instagram" };
+    const m = mergeProfile("quiet.shop", { followers: "121" }, page);
+    assert.deepEqual([m.posts, m.followers, m.following], ["12", "121", "80"]);
+    assert.equal(m.picture, "data:image/jpeg;base64,BBBB");
+    assert.equal(m.noBio, "empty");
+    assert.deepEqual(m.sources, ["screenshot", "instagram"]);
+    assert.equal(whereFrom(m), "From your screenshot and Instagram.");
+    assert.equal(mergeProfile("quiet.shop", {}, { ...page, bio: "Calm things." }).noBio, undefined);
+  });
+
+  test("the lookup failed: only the screenshot, and a hint to check the username when Instagram didn't show it", () => {
+    const m = mergeProfile("wildstoneofficial", seen);
+    assert.equal(m.followers, "234K");
+    assert.equal(whereFrom(m, "notFound"), "From your screenshot. Instagram didn't show us this username, so check it's right.");
+    assert.equal(whereFrom(mergeProfile("wildstoneofficial", {}), "blocked"), "From your screenshot.", "nothing but the username, which came off the screenshot");
+    assert.equal(mergeProfile("wildstoneofficial", {}).noBio, "unknown");
+  });
+});
+
+describe("what the screenshot showed reaches the score", () => {
+  beforeEach(() => forgetLookups());
+
+  test("kept per person and handle for 15 minutes, without the photo's place", () => {
+    rememberSeen("user-1", "wildstoneofficial", cleanHandleRead(WILD_STONE_READ), 1_000);
+    assert.equal(seenFor("user-1", "wildstoneofficial", 2_000)?.followers, "234K");
+    assert.equal(seenFor("user-1", "wildstoneofficial", 2_000)?.photo, undefined);
+    assert.equal(seenFor("user-2", "wildstoneofficial", 2_000), undefined, "someone else's read");
+    assert.equal(seenFor("user-1", "nike", 2_000), undefined);
+    assert.equal(seenFor("user-1", "wildstoneofficial", 1_000 + 15 * 60_000), undefined, "too old");
+  });
+
+  test("the scoring call gets the screenshot's bio, link and counts, not Google's stale ones", () => {
+    const text = profileAsText(profileForScoring(WILD_STONE_GOOGLE, cleanHandleRead(WILD_STONE_READ)));
+    assert.equal(
+      text,
+      "Username: @wildstoneofficial\nName field: Wild Stone\nBio: The ultimate destination for all-new, irresistible Oud fragrances.\n#LogTohNoticeKarenge\nLink: wildstone.in\nCounts: 234K followers, 4 following, 2,392 posts"
+    );
+  });
+
+  test("with no screenshot read, Google's copy as it was, its missing bio said as not known rather than empty", () => {
+    assert.equal(profileAsText(profileForScoring(WILD_STONE_GOOGLE)), "Username: @wildstoneofficial\nName field: Wild Stone\nBio: (not known)\nCounts: 233K followers, 5 following, 2392 posts");
+  });
+
+  test("Instagram's picture still rides along to the score", () => {
+    const page: InstagramProfile = { username: "quiet.shop", picture: "data:image/jpeg;base64,BBBB", from: "instagram" };
+    assert.equal(profileForScoring(page, { bio: "Calm things." }).picture, "data:image/jpeg;base64,BBBB");
   });
 });
 
