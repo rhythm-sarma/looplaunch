@@ -9,6 +9,7 @@ import { NextResponse } from "next/server";
 import { rejectIfNoAccess } from "@/lib/auth/team-guard";
 import { getSignedInClaims } from "@/lib/auth/supabase-server";
 import { deleteOwnedSession } from "@/lib/intelligence/store";
+import { readJson } from "@/lib/security/request-body";
 
 export async function POST(request: Request) {
   const denied = await rejectIfNoAccess();
@@ -19,7 +20,7 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "Log in to delete analyses." }, { status: 401 });
   }
 
-  const body = (await request.json().catch(() => ({}))) as { sessionId?: string };
+  const body = (await readJson(request)) as { sessionId?: string };
   if (!body.sessionId) {
     return NextResponse.json({ error: "Missing sessionId" }, { status: 400 });
   }

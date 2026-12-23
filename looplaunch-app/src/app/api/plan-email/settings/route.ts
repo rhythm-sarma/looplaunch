@@ -9,6 +9,7 @@ import { NextResponse } from "next/server";
 import { getSignedInClaims } from "@/lib/auth/supabase-server";
 import { rejectIfNoAccess } from "@/lib/auth/team-guard";
 import { changePlanHour } from "@/lib/plan-email/service";
+import { readJson } from "@/lib/security/request-body";
 
 export async function POST(request: Request) {
   const claims = await getSignedInClaims();
@@ -16,7 +17,7 @@ export async function POST(request: Request) {
   const denied = await rejectIfNoAccess();
   if (denied) return denied;
 
-  const body = (await request.json().catch(() => ({}))) as { sendHour?: unknown };
+  const body = (await readJson(request)) as { sendHour?: unknown };
   const sendHour = Number(body.sendHour);
   if (!Number.isInteger(sendHour) || sendHour < 0 || sendHour > 23) {
     return NextResponse.json({ error: "Pick a time for your daily email." }, { status: 400 });

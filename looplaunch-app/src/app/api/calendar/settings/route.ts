@@ -10,6 +10,7 @@ import { rejectIfNoAccess } from "@/lib/auth/team-guard";
 import { calendarFeatures } from "@/lib/calendar/config";
 import { getCalendarSettings } from "@/lib/calendar/service";
 import { updatePreferences } from "@/lib/calendar/store";
+import { readJson } from "@/lib/security/request-body";
 import { cleanWhatsapp } from "@/lib/waitlist/details";
 
 export async function GET() {
@@ -26,7 +27,7 @@ export async function POST(request: Request) {
   const denied = await rejectIfNoAccess();
   if (denied) return denied;
 
-  const body = (await request.json().catch(() => ({}))) as { sendHour?: unknown; channel?: unknown; whatsapp?: unknown };
+  const body = (await readJson(request)) as { sendHour?: unknown; channel?: unknown; whatsapp?: unknown };
   const sendHour = Number(body.sendHour);
   if (!Number.isInteger(sendHour) || sendHour < 0 || sendHour > 23) {
     return NextResponse.json({ error: "Pick a time to get your agenda." }, { status: 400 });

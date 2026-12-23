@@ -2,9 +2,9 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { describe, test } from "node:test";
-import { contentTerm, hashtagsOf, pickKeywords, pickNews, pickVideos, runContentResearch, sameStory, startContentResearch, summariseWeek, summariseYear } from "../content";
+import { contentTerm, hashtagsOf, pickKeywords, pickNews, runContentResearch, sameStory, startContentResearch, summariseWeek, summariseYear } from "../content";
 import { marketFromStored, marketTimeZone } from "../market";
-import { parseAutocomplete, parseNews, parseTrends, parseTrendsRelated, parseYouTube, type ProviderResult, type SerpApiClient } from "../serpapi";
+import { parseAutocomplete, parseNews, parseTrends, parseTrendsRelated, type ProviderResult, type SerpApiClient } from "../serpapi";
 import { profile } from "./helpers";
 
 // Real SerpApi responses for "smartphones" on Google India (24 Nov 2026), trimmed.
@@ -34,15 +34,6 @@ describe("content parsers (real responses)", () => {
     assert.ok(related.rising.some((r) => r.label === "Breakout"));
   });
 
-  test("YouTube: Shorts and videos, with views and thumbnails", () => {
-    const { videos } = parseYouTube(fixture("youtube"));
-    const shorts = videos.filter((v) => v.isShort);
-    assert.ok(shorts.length > 0);
-    assert.ok(videos.some((v) => !v.isShort && v.channel && v.length));
-    assert.ok(videos.every((v) => v.link.startsWith("https://")));
-    assert.ok(shorts.every((v) => v.thumbnail?.startsWith("https://i.ytimg.com/vi/") && v.thumbnail.endsWith("/hqdefault.jpg")));
-  });
-
   test("News: titles, sources and ISO dates", () => {
     const { items } = parseNews(fixture("news"));
     assert.ok(items.length >= 10);
@@ -57,7 +48,6 @@ describe("content parsers (real responses)", () => {
 
   test("empty and broken bodies give empty results, not errors", () => {
     assert.deepEqual(parseTrends({}), { points: [] });
-    assert.deepEqual(parseYouTube({ video_results: "x" }), { videos: [] });
     assert.deepEqual(parseNews({}), { items: [] });
     assert.deepEqual(parseAutocomplete({}), { suggestions: [] });
   });
@@ -99,16 +89,7 @@ describe("best time to post", () => {
   });
 });
 
-describe("videos, news and keywords", () => {
-  test("videos: Shorts first, most viewed first, six at most", () => {
-    const picked = pickVideos(parseYouTube(fixture("youtube")).videos);
-    assert.equal(picked.length, 6);
-    const shorts = picked.filter((v) => v.isShort);
-    assert.ok(shorts.length >= 3);
-    assert.ok(picked.indexOf(shorts.at(-1)!) < picked.findIndex((v) => !v.isShort) || picked.every((v) => v.isShort));
-    for (let i = 1; i < shorts.length; i++) assert.ok((shorts[i - 1].views ?? 0) >= (shorts[i].views ?? 0));
-  });
-
+describe("news and keywords", () => {
   test("news: last 30 days only, newest first", () => {
     const items = pickNews(
       [
@@ -181,14 +162,13 @@ describe("runContentResearch", () => {
     resolveLocation: async () => null,
     trends: async (_q, _m, range) => ok(parseTrends(fixture(range === "today 12-m" ? "trends-12m" : "trends-7d"))),
     trendsRelated: async () => ok(parseTrendsRelated(fixture("trends-related"))),
-    youtube: async () => ok(parseYouTube(fixture("youtube"))),
     news: async () => ok(parseNews(fixture("news"))),
     autocomplete: async () => ok(parseAutocomplete(fixture("autocomplete"))),
     ...overrides,
   });
   const market = marketFromStored({ country: "India", searchLocation: "India" });
 
-  test("all four tools, with Loopy's hooks and captions", async () => {
+  test("all three tools, with Loopy's hooks and captions", async () => {
     const intel = await runContentResearch({
       profile: profile({ category: "smartphones and electronics" }),
       market,
@@ -201,7 +181,7 @@ describe("runContentResearch", () => {
     assert.equal(intel.term, "smartphones");
     assert.equal(intel.timeZone, IST);
     assert.ok(intel.bestTime?.bestWindow);
-    assert.equal(intel.videos.length, 6);
+    assert.equal("videos" in intel, false, "no reference videos since 2026-12-22");
     assert.ok(intel.news.length > 0 && intel.news.every((n) => n.hook));
     assert.ok(intel.keywords.length > 0);
     assert.equal(intel.hashtags[0], "#smartphones");
@@ -214,18 +194,27 @@ describe("runContentResearch", () => {
       profile: profile({ category: "smartphones" }),
       market,
       deps: {
-        serp: serp({ youtube: async () => ({ ok: false, kind: "quota", message: "out" }) }),
+        serp: serp({ news: async () => ({ ok: false, kind: "quota", message: "out" }) }),
         now: () => NOW,
         writeIdeas: async () => {
           throw new Error("model down");
         },
       },
     });
-    assert.deepEqual(intel.videos, []);
+    assert.deepEqual(intel.news, []);
     assert.ok(intel.bestTime);
-    assert.ok(intel.news.length > 0);
-    assert.ok(intel.limitations.some((l) => /YouTube search out of monthly searches/.test(l)));
+    assert.ok(intel.keywords.length > 0);
+    assert.ok(intel.limitations.some((l) => /Google News search out of monthly searches/.test(l)));
     assert.ok(intel.limitations.some((l) => /couldn't write/.test(l)));
+  });
+
+  test("five searches, none of them on YouTube", async () => {
+    const called: string[] = [];
+    const counted = Object.fromEntries(
+      Object.entries(serp()).map(([name, fn]) => [name, (...args: unknown[]) => (called.push(name), (fn as (...a: unknown[]) => unknown)(...args))])
+    ) as unknown as SerpApiClient;
+    await runContentResearch({ profile: profile({ category: "smartphones" }), market, deps: { serp: counted, now: () => NOW, writeIdeas: async () => ({ hooks: [], captions: [] }) } });
+    assert.deepEqual(called.sort(), ["autocomplete", "news", "trends", "trends", "trendsRelated"]);
   });
 });
 
@@ -244,14 +233,13 @@ describe("startContentResearch", () => {
           resolveLocation: async () => null,
           trends: async (_q, _m, range) => ok(parseTrends(fixture(range === "today 12-m" ? "trends-12m" : "trends-7d"))),
           trendsRelated: async () => ok(parseTrendsRelated(fixture("trends-related"))),
-          youtube: async () => ok(parseYouTube(fixture("youtube"))),
           news: async () => ok(parseNews(fixture("news"))),
           autocomplete: async () => ok(parseAutocomplete(fixture("autocomplete"))),
         },
         writeIdeas: () => new Promise((resolve) => (write = resolve)),
       },
     });
-    assert.ok(searched.news.length > 0 && searched.videos.length > 0 && searched.keywords.length > 0);
+    assert.ok(searched.news.length > 0 && searched.keywords.length > 0);
     write({ hooks: [{ n: 1, hook: "Post about story 1" }], captions: ["One"] });
     const full = await complete;
     assert.equal(full.news[0].hook, "Post about story 1");
@@ -263,7 +251,7 @@ describe("startContentResearch", () => {
 });
 
 describe("Loopy's research brief", () => {
-  test("carries the content signals: hours, months, news, keywords, videos", async () => {
+  test("carries the content signals: hours, months, news, keywords", async () => {
     const { buildResearchBrief } = await import("../../ai/research-brief");
     const content = await runContentResearch({
       profile: profile({ category: "smartphones" }),
@@ -275,7 +263,6 @@ describe("Loopy's research brief", () => {
           resolveLocation: async () => null,
           trends: async (_q, _m, range) => ({ ok: true, data: parseTrends(fixture(range === "today 12-m" ? "trends-12m" : "trends-7d")), fromCache: false, fetchedAt: NOW.toISOString() }),
           trendsRelated: async () => ({ ok: true, data: parseTrendsRelated(fixture("trends-related")), fromCache: false, fetchedAt: NOW.toISOString() }),
-          youtube: async () => ({ ok: true, data: parseYouTube(fixture("youtube")), fromCache: false, fetchedAt: NOW.toISOString() }),
           news: async () => ({ ok: true, data: parseNews(fixture("news")), fromCache: false, fetchedAt: NOW.toISOString() }),
           autocomplete: async () => ({ ok: true, data: parseAutocomplete(fixture("autocomplete")), fromCache: false, fetchedAt: NOW.toISOString() }),
         },
@@ -289,6 +276,9 @@ describe("Loopy's research brief", () => {
     assert.match(brief, /busiest in Feb and Aug/);
     assert.match(brief, /Recent news:/);
     assert.match(brief, /What people search: "vivo smartphones" \(rising \+140%\)/);
-    assert.match(brief, /Videos getting views on YouTube now/);
+    assert.doesNotMatch(brief, /YouTube|Videos getting views/);
+    // An older analysis saved YouTube videos too: the brief leaves them out.
+    const older = { ...content, videos: [{ title: "Old reference video", link: "https://www.youtube.com/watch?v=x", views: 1000, isShort: false }] };
+    assert.doesNotMatch(buildResearchBrief({ company: { name: "Apple", website: "https://apple.com" }, competitors: [], market: { contentIntel: older } as never }), /Old reference video|YouTube/);
   });
 });

@@ -1,16 +1,18 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
-import { AnimatePresence, motion } from "motion/react";
-import { ChevronDown, Copy, ImagePlus, RotateCcw, Sparkles, X } from "lucide-react";
+import { useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent } from "react";
+import { createPortal } from "react-dom";
+import { AnimatePresence, motion, useReducedMotion } from "motion/react";
+import { AtSign, CircleAlert, Copy, ImagePlus, RotateCcw, Sparkles, UserRoundCheck, X } from "lucide-react";
 import { PROFILE_PARTS, VISIBLE_CHARS, captionText } from "@/lib/intelligence/instagram";
-import type { HookOption, ProfileScore, ScriptCaption } from "@/lib/intelligence/types";
+import type { InstagramProfile } from "@/lib/intelligence/instagram-profile";
+import type { HookOption, ProfileScore, ScoredProfile, ScriptCaption } from "@/lib/intelligence/types";
 import LatticeLoader from "@/components/reactbits/LatticeLoader";
 import { LiquidHeart } from "@/components/ui/LiquidHeart";
 import { Magnetic } from "@/components/ui/Magnetic";
 import { MiniTick } from "@/components/ui/MiniTick";
 import { ProgressButton, type ProgressState } from "@/components/ui/ProgressButton";
-import { SECONDARY_INLINE } from "@/components/ui/fields";
+import { PRIMARY_INLINE, SECONDARY_INLINE } from "@/components/ui/fields";
 import { toast } from "@/lib/toast";
 import { SlowNote } from "./SlowNote";
 import { display, sectionTitle } from "./display-font";
@@ -35,42 +37,63 @@ async function copyText(text: string, what: string) {
 
 // ─── The hook lab ───
 
-/** Other ways to open a script, inside its "First 3 seconds" box. */
+/** What plan.ts swapHook names the opening a swap puts back in the list */
+const EARLIER_HOOK = "The opening before";
+
+/** Wide enough for a centred window; narrower, the picker is a sheet from the bottom. */
+const WIDE = "(min-width: 640px)";
+const watchWide = (change: () => void) => {
+  const query = window.matchMedia(WIDE);
+  query.addEventListener("change", change);
+  return () => query.removeEventListener("change", change);
+};
+const noWatch = () => () => {};
+
+/** "Try other hooks", inside a script's "First 3 seconds" box: opens the hook picker. */
 export function HookLab({
   options,
+  current,
   onLoad,
   onUse,
 }: {
   options?: HookOption[];
+  /** The script's opening now, shown first in the picker as "Your hook now" */
+  current?: { hook: string; onScreenText?: string };
   /** Writes the options (once) */
   onLoad: () => Promise<unknown>;
   onUse: (index: number) => Promise<unknown>;
 }) {
   const [open, setOpen] = useState(false);
   const [state, setState] = useState<"idle" | "loading" | "error">("idle");
-  const lastUse = useRef(0);
+  const opener = useRef<HTMLButtonElement>(null);
 
-  const toggle = async () => {
-    const next = !open;
-    setOpen(next);
-    if (next && !options?.length && state !== "loading") {
-      setState("loading");
-      try {
-        await onLoad();
-        setState("idle");
-      } catch {
-        setState("error");
-      }
+  const load = async () => {
+    setState("loading");
+    try {
+      await onLoad();
+      setState("idle");
+    } catch {
+      setState("error");
     }
   };
 
-  // The script shows the new hook at once. A double click mustn't swap it straight back.
-  const use = async (i: number, at: number) => {
-    if (lastUse.current && at - lastUse.current < 600) return;
-    lastUse.current = at;
+  const show = () => {
+    setOpen(true);
+    if (!options?.length && state !== "loading") void load();
+  };
+
+  /** Closed: the keyboard goes back to the button that opened it */
+  const close = () => {
+    setOpen(false);
+    window.requestAnimationFrame(() => opener.current?.focus({ preventScroll: true }));
+  };
+
+  // The script shows the new hook at once; the page saves it
+  const use = async (i: number) => {
+    close();
     try {
       await onUse(i);
-      toast("Hook swapped", { description: "The old opening is in the list if you want it back." });
+      toast("Hook swapped", { description: "Your old hook is in the list if you want it back." });
     } catch {
       toast("Couldn't swap the hook", { description: "The opening is back as it was. Please try again.", tone: "error" });
     }
@@ -79,67 +102,297 @@ export function HookLab({
   return (
     <div className="mt-3">
       <button
+        ref={opener}
         type="button"
-        onClick={toggle}
-        aria-expanded={open}
+        onClick={show}
+        aria-haspopup="dialog"
         className="group inline-flex items-center gap-1.5 min-h-9 -ml-1 px-1 text-[14px] font-medium text-body hover:text-ink transition-colors cursor-pointer"
       >
-        <Sparkles className="w-4 h-4" style={{ color: MARK.purple }} aria-hidden="true" />
-        {open ? "Hide other hooks" : options?.length ? "See other hooks" : "Try other hooks"}
-        <ChevronDown className={`w-4 h-4 text-soft transition-transform duration-200 ${open ? "rotate-180" : ""}`} aria-hidden="true" />
+        <Sparkles className="w-4 h-4 transition-transform duration-200 group-hover:rotate-12" style={{ color: MARK.purple }} aria-hidden="true" />
+        Try other hooks
       </button>
-      <AnimatePresence initial={false}>
-        {open && (
-          <motion.div
-            initial={{ height: 0, opacity: 0 }}
-            animate={{ height: "auto", opacity: 1 }}
-            exit={{ height: 0, opacity: 0 }}
-            transition={{ duration: 0.28, ease: EASE_OUT }}
-            className="overflow-hidden"
-          >
-            <div className="pt-2 space-y-2">
-              {state === "loading" && !options?.length && (
-                <div className="py-2 text-soft">
-                  <LatticeLoader label="Loopy is writing 5 new hooks" pattern="orbit" fontSize={13} />
-                  <SlowNote className="mt-2" />
-                </div>
-              )}
-              {state === "error" && !options?.length && (
-                <p className="text-[13px] text-soft">
-                  Couldn&apos;t write new hooks just now.{" "}
-                  <button type="button" onClick={() => { setOpen(false); setState("idle"); }} className="text-ink underline underline-offset-4 cursor-pointer">
-                    Try again
-                  </button>
-                </p>
-              )}
-              {options?.map((o, i) => (
+      <HookPicker open={open} options={options} current={current} state={state} onRetry={load} onUse={use} onClose={close} />
+    </div>
+  );
+}
+
+/** The hook picker: a centred window on wide screens, a sheet from the bottom on phones. */
+function HookPicker({
+  open,
+  ...sheet
+}: {
+  open: boolean;
+  options?: HookOption[];
+  current?: { hook: string; onScreenText?: string };
+  state: "idle" | "loading" | "error";
+  onRetry: () => void;
+  onUse: (index: number) => void;
+  onClose: () => void;
+}) {
+  const isClient = useSyncExternalStore(noWatch, () => true, () => false);
+  if (!isClient) return null;
+  // On <body>: a script card can sit inside a moving (transformed) parent, which would hold a fixed window
+  return createPortal(<AnimatePresence>{open && <HookSheet key="hooks" {...sheet} />}</AnimatePresence>, document.body);
+}
+
+function HookSheet({
+  options,
+  current,
+  state,
+  onRetry,
+  onUse,
+  onClose,
+}: {
+  options?: HookOption[];
+  current?: { hook: string; onScreenText?: string };
+  state: "idle" | "loading" | "error";
+  onRetry: () => void;
+  onUse: (index: number) => void;
+  onClose: () => void;
+}) {
+  const wide = useSyncExternalStore(watchWide, () => window.matchMedia(WIDE).matches, () => true);
+  const reduce = useReducedMotion();
+  const id = useId();
+  /** The hook chosen, or null for the current one */
+  const [picked, setPicked] = useState<number | null>(null);
+  const panel = useRef<HTMLDivElement>(null);
+  const leaving = useRef(false);
+
+  const leave = (then: () => void) => {
+    if (leaving.current) return; // a second click while it closes
+    leaving.current = true;
+    then();
+  };
+
+  // While open: Esc closes, the page behind doesn't scroll, and the keyboard starts on the current hook
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      e.stopPropagation();
+      leave(onClose);
+    };
+    window.addEventListener("keydown", onKey, true);
+    const before = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    const start = panel.current?.querySelector<HTMLElement>("input:checked") ?? panel.current;
+    start?.focus({ preventScroll: true });
+    return () => {
+      window.removeEventListener("keydown", onKey, true);
+      document.body.style.overflow = before;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  /** Tab and Shift+Tab go round inside the window */
+  const trap = (e: ReactKeyboardEvent) => {
+    if (e.key !== "Tab" || !panel.current || leaving.current) return;
+    const stops = [...panel.current.querySelectorAll<HTMLElement>("button:not(:disabled), input")].filter(
+      // A radio group is one stop: its checked one (the first, when none is)
+      (el) => !(el instanceof HTMLInputElement) || el.checked || (!panel.current!.querySelector(`input[name="${el.name}"]:checked`) && el === panel.current!.querySelector(`input[name="${el.name}"]`))
+    );
+    if (!stops.length) return;
+    const first = stops[0];
+    const last = stops[stops.length - 1];
+    const at = document.activeElement;
+    if (e.shiftKey && (at === first || at === panel.current)) {
+      e.preventDefault();
+      last.focus();
+    } else if (!e.shiftKey && (at === last || at === panel.current)) {
+      e.preventDefault();
+      first.focus();
+    }
+  };
+
+  const loading = !options?.length && state === "loading";
+  const failed = !options?.length && state === "error";
+  const motionProps = reduce
+    ? { initial: { opacity: 0 }, animate: { opacity: 1 }, exit: { opacity: 0 } }
+    : wide
+      ? {
+          initial: { opacity: 0, y: 14, scale: 0.98 },
+          animate: { opacity: 1, y: 0, scale: 1, transition: { type: "spring" as const, stiffness: 320, damping: 30 } },
+          exit: { opacity: 0, y: 8, scale: 0.98, transition: { duration: 0.18, ease: [0.5, 0, 0.75, 0] as const } },
+        }
+      : {
+          initial: { y: "100%" },
+          animate: { y: 0, transition: { duration: 0.34, ease: EASE_OUT } },
+          exit: { y: "100%", transition: { duration: 0.24, ease: [0.5, 0, 0.75, 0] as const } },
+        };
+
+  return (
+    <motion.div
+      className="fixed inset-0 z-[70] flex items-end sm:items-center justify-center sm:p-6 bg-scrim"
+      initial={{ opacity: 0 }}
+      animate={{ opacity: 1 }}
+      exit={{ opacity: 0 }}
+      transition={{ duration: 0.2 }}
+      onClick={() => leave(onClose)}
+      data-lenis-prevent
+    >
+      <motion.div
+        ref={panel}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={`${id}-title`}
+        tabIndex={-1}
+        onKeyDown={trap}
+        onClick={(e) => e.stopPropagation()}
+        {...motionProps}
+        className="relative w-full sm:max-w-[560px] max-h-[88dvh] sm:max-h-[min(760px,calc(100dvh-48px))] flex flex-col bg-surface rounded-t-[16px] sm:rounded-[12px] overflow-hidden outline-none"
+      >
+        <div className="shrink-0 px-5 sm:px-6 pt-3 sm:pt-5">
+          <span className="mx-auto mb-3 block h-1 w-10 rounded-full bg-line sm:hidden" aria-hidden="true" />
+          <div className="flex items-start justify-between gap-3">
+            <div className="min-w-0">
+              <h2 id={`${id}-title`} className={`${display} flex items-center gap-2 text-[19px] leading-tight font-semibold text-ink`}>
+                <Sparkles className="w-[18px] h-[18px] shrink-0" style={{ color: MARK.purple }} aria-hidden="true" />
+                Pick a new hook
+              </h2>
+              <p className="mt-1 text-[14px] leading-snug text-soft text-pretty">Other ways to open this Reel. Your old hook stays in the list.</p>
+            </div>
+            <button
+              type="button"
+              onClick={() => leave(onClose)}
+              className="w-9 h-9 -mr-2 -mt-1 shrink-0 rounded-full flex items-center justify-center text-soft hover:text-ink hover:bg-field transition-colors cursor-pointer"
+              aria-label="Close"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+        </div>
+
+        {/* Not a <fieldset>: Chrome won't let one scroll inside a flex column. The radios share a name, so arrow keys still move between them. */}
+        <div role="radiogroup" aria-labelledby={`${id}-title`} className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 sm:px-6 pt-4 pb-5 space-y-2.5">
+          {current?.hook && (
+            <HookChoice
+              name={id}
+              id={`${id}-current`}
+              checked={picked === null}
+              onPick={() => setPicked(null)}
+              note="Your hook now"
+              hook={current.hook}
+              onScreenText={current.onScreenText}
+            />
+          )}
+          {loading && (
+            <div aria-live="polite">
+              <div className="py-2 text-soft">
+                <LatticeLoader label="Loopy is writing 5 new hooks" pattern="orbit" fontSize={13} />
+              </div>
+              {[0, 1, 2].map((i) => (
                 <motion.div
-                  key={`${o.hook}-${i}`}
-                  initial={{ opacity: 0, y: 8 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  transition={{ duration: 0.3, ease: EASE_OUT, delay: i * 0.05 }}
-                  className="rounded-[8px] bg-surface p-3.5"
+                  key={i}
+                  aria-hidden="true"
+                  className="mt-2.5 rounded-[10px] bg-field p-4"
+                  animate={reduce ? undefined : { opacity: [0.55, 1, 0.55] }}
+                  transition={{ duration: 2.2, repeat: Infinity, ease: "easeInOut", delay: i * 0.25 }}
                 >
-                  <p className="text-[13px] font-medium" style={{ color: MARK.purple }}>{o.formula}</p>
-                  <p className="mt-1 text-[15px] leading-snug font-medium text-ink">{o.hook}</p>
-                  {o.onScreenText && (
-                    <p className="mt-2 inline-block rounded-md bg-ink px-2 py-0.5 text-[13px] font-semibold text-page">{o.onScreenText}</p>
-                  )}
-                  {o.why && <p className="mt-2 text-[13px] leading-relaxed text-soft">{o.why}</p>}
-                  <button
-                    type="button"
-                    onClick={(e) => use(i, e.timeStamp)}
-                    className={`${SECONDARY_INLINE} h-8 mt-3 text-[13px]`}
-                  >
-                    Use this hook
-                  </button>
+                  <span className="block h-4 w-[85%] rounded bg-hair" />
+                  <span className="mt-2 block h-4 w-[60%] rounded bg-hair" />
+                  <span className="mt-3 block h-5 w-28 rounded-md bg-hair" />
                 </motion.div>
               ))}
+              <SlowNote className="mt-3" />
             </div>
-          </motion.div>
-        )}
-      </AnimatePresence>
-    </div>
+          )}
+          {failed && (
+            <div role="alert" className="rounded-[10px] bg-field p-4">
+              <p className="flex items-start gap-2 text-[15px] leading-relaxed text-ink">
+                <CircleAlert className="mt-[4px] w-4 h-4 shrink-0" style={{ color: MARK.red }} aria-hidden="true" />
+                Couldn&apos;t write new hooks just now.
+              </p>
+              <button type="button" onClick={onRetry} className={`${SECONDARY_INLINE} mt-3 ml-6 h-9 text-[14px]`}>
+                <RotateCcw className="w-4 h-4 text-soft" aria-hidden="true" />
+                Try again
+              </button>
+            </div>
+          )}
+          {options?.map((o, i) => (
+            <motion.div
+              key={`${o.hook}-${i}`}
+              initial={reduce ? false : { opacity: 0, y: 6 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.26, ease: EASE_OUT, delay: 0.04 + i * 0.04 }}
+            >
+              <HookChoice
+                name={id}
+                id={`${id}-${i}`}
+                checked={picked === i}
+                onPick={() => setPicked(i)}
+                note={o.formula === EARLIER_HOOK ? "Your earlier hook" : undefined}
+                hook={o.hook}
+                onScreenText={o.onScreenText}
+                why={o.why}
+              />
+            </motion.div>
+          ))}
+        </div>
+
+        <div className="shrink-0 flex items-center justify-end gap-2.5 px-5 sm:px-6 py-3.5 border-t border-edge bg-surface pb-[max(14px,env(safe-area-inset-bottom))]">
+          <button type="button" onClick={() => leave(onClose)} className={`${SECONDARY_INLINE} flex-1 sm:flex-none`}>
+            Cancel
+          </button>
+          <button
+            type="button"
+            onClick={() => picked !== null && leave(() => onUse(picked))}
+            disabled={picked === null}
+            className={`${PRIMARY_INLINE} flex-1 sm:flex-none`}
+          >
+            Use this hook
+          </button>
+        </div>
+      </motion.div>
+    </motion.div>
+  );
+}
+
+/** One hook in the picker, picked like a radio button (arrow keys move between them). */
+function HookChoice({
+  name,
+  id,
+  checked,
+  onPick,
+  note,
+  hook,
+  onScreenText,
+  why,
+}: {
+  name: string;
+  id: string;
+  checked: boolean;
+  onPick: () => void;
+  /** Plain words under it, like "Your hook now" */
+  note?: string;
+  hook: string;
+  onScreenText?: string;
+  why?: string;
+}) {
+  return (
+    <label
+      className={`flex gap-3 rounded-[10px] border-[1.5px] p-3.5 sm:p-4 cursor-pointer transition-colors duration-200 has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-ink ${
+        checked ? "" : "bg-field border-transparent hover:bg-hover"
+      }`}
+      style={checked ? { background: TINT.purple, borderColor: LINE.purple } : undefined}
+    >
+      <input type="radio" name={name} className="sr-only" checked={checked} onChange={onPick} aria-labelledby={`${id}-hook`} aria-describedby={`${id}-more`} />
+      <span
+        aria-hidden="true"
+        className="mt-px w-5 h-5 shrink-0 rounded-full border-2 flex items-center justify-center transition-colors duration-200"
+        style={{ borderColor: checked ? MARK.purple : "var(--c-line-strong)" }}
+      >
+        {checked && <motion.span className="w-2.5 h-2.5 rounded-full" style={{ background: MARK.purple }} initial={{ scale: 0 }} animate={{ scale: 1 }} transition={{ type: "spring", stiffness: 500, damping: 28 }} />}
+      </span>
+      <span className="min-w-0 flex-1">
+        <span id={`${id}-hook`} className="block text-[16px] leading-snug font-semibold text-ink text-pretty">
+          {hook}
+        </span>
+        <span id={`${id}-more`} className="block">
+          {onScreenText && <span className="mt-2 inline-block rounded-md bg-ink px-2 py-0.5 text-[13px] font-semibold text-page">{onScreenText}</span>}
+          {why && <span className="mt-2 block text-[14px] leading-relaxed text-soft text-pretty">{why}</span>}
+          {note && <span className="mt-2 block text-[14px] leading-relaxed text-soft">{note}</span>}
+        </span>
+      </span>
+    </label>
   );
 }
 
@@ -226,18 +479,125 @@ async function shrink(file: File): Promise<Blob> {
   }
 }
 
+/**
+ * For reading the @username: the top of each screenshot, where Instagram shows it, stacked into one
+ * small image. One image costs the same to read however many screenshots there are.
+ */
+async function topsForReading(files: File[]): Promise<Blob[]> {
+  try {
+    const bitmaps = await Promise.all(files.map((f) => createImageBitmap(f)));
+    const parts = bitmaps.map((bitmap) => {
+      // A tall phone screenshot: its top half. A wide or already cropped one: all of it.
+      const height = bitmap.height > bitmap.width * 1.3 ? Math.round(bitmap.height / 2) : bitmap.height;
+      const scale = Math.min(1, (bitmap.width > bitmap.height ? 1024 : 768) / bitmap.width);
+      return { bitmap, height, w: Math.round(bitmap.width * scale), h: Math.round(height * scale) };
+    });
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.max(...parts.map((p) => p.w));
+    canvas.height = parts.reduce((sum, p) => sum + p.h, 0);
+    const ctx = canvas.getContext("2d");
+    if (!ctx) throw new Error("No canvas");
+    ctx.fillStyle = "white"; // behind a narrower screenshot (a JPEG can't be see-through)
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    let y = 0;
+    for (const p of parts) {
+      ctx.drawImage(p.bitmap, 0, 0, p.bitmap.width, p.height, 0, y, p.w, p.h);
+      y += p.h;
+      p.bitmap.close();
+    }
+    const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.85));
+    if (blob) return [blob];
+  } catch {
+    // HEIC in a browser that can't draw it: sent as they are, below
+  }
+  return Promise.all(files.map(shrink));
+}
+
+/** What Loopy read off the screenshots, and the profile found for it (/api/intelligence/profile/read) */
+interface ScreenshotRead {
+  username?: string;
+  fullName?: string;
+  profile?: InstagramProfile;
+  /** The lookup failed, so the card shows what the screenshot gave */
+  problem?: "notFound" | "blocked";
+}
+
 export function ProfileScoreCard({
   score,
   onScore,
 }: {
   score?: ProfileScore;
-  onScore: (text: string, images: Blob[]) => Promise<unknown>;
+  onScore: (text: string, images: Blob[], username?: string) => Promise<unknown>;
 }) {
   const [editing, setEditing] = useState(!score);
   const [files, setFiles] = useState<File[]>([]);
-  const [text, setText] = useState("");
-  const [state, setState] = useState<ProgressState>("idle");
   const input = useRef<HTMLInputElement>(null);
+  // "Score my profile" first reads the @username off the screenshots and finds that profile. The
+  // score waits for "Yes, score this profile", or "Score it anyway" when no username shows.
+  const [reading, setReading] = useState<ProgressState>("idle");
+  const [read, setRead] = useState<ScreenshotRead | null>(null);
+  const [scoring, setScoring] = useState<ProgressState>("idle");
+  /** They said "Not me": ask for a screenshot of their own profile */
+  const [notMine, setNotMine] = useState(false);
+  const busy = reading !== "idle" || scoring !== "idle";
+
+  /** New screenshots are read again */
+  const changeFiles = (next: (prev: File[]) => File[]) => {
+    setFiles(next);
+    setRead(null);
+    setNotMine(false);
+  };
+
+  const reset = () => {
+    setEditing(false);
+    setFiles([]);
+    setRead(null);
+    setNotMine(false);
+  };
+
+  const readUsername = async () => {
+    if (!files.length) {
+      toast("Add a screenshot first", { description: "The top of your profile, where your @username shows.", tone: "error" });
+      return;
+    }
+    setReading("busy");
+    try {
+      const form = new FormData();
+      for (const image of await topsForReading(files)) form.append("images", image);
+      const res = await fetch("/api/intelligence/profile/read", { method: "POST", body: form });
+      const data = (await res.json().catch(() => ({}))) as ScreenshotRead & { error?: string };
+      if (!res.ok) throw new Error(data.error || "Please try again in a moment.");
+      setReading("done");
+      await new Promise((done) => window.setTimeout(done, 400));
+      setRead({ username: data.username, fullName: data.fullName, profile: data.profile, problem: data.problem });
+    } catch (err) {
+      toast("Couldn't read your screenshot", { description: err instanceof Error ? err.message : "Please try again.", tone: "error" });
+    } finally {
+      setReading("idle");
+    }
+  };
+
+  /** Scores the screenshots: for the profile they confirmed, or with no username ("Score it anyway") */
+  const scoreIt = async (username?: string) => {
+    setScoring("busy");
+    try {
+      await onScore("", await Promise.all(files.map(shrink)), username);
+      // The button shows its tick, then the score takes its place
+      setScoring("done");
+      await new Promise((done) => window.setTimeout(done, 700));
+      reset();
+    } catch (err) {
+      toast("Couldn't score the profile", { description: err instanceof Error ? err.message : "Please try again.", tone: "error" });
+    } finally {
+      setScoring("idle");
+    }
+  };
+
+  const notMe = () => {
+    setFiles([]);
+    setRead(null);
+    setNotMine(true);
+  };
 
   // Thumbnails of the chosen screenshots, released when they change
   const previews = useMemo(() => files.map((f) => URL.createObjectURL(f)), [files]);
@@ -245,28 +605,7 @@ export function ProfileScoreCard({
 
   const add = (list: FileList | null) => {
     const picked = Array.from(list ?? []).filter((f) => f.type.startsWith("image/") || /\.(heic|heif)$/i.test(f.name));
-    setFiles((prev) => [...prev, ...picked].slice(0, 2));
-  };
-
-  const submit = async () => {
-    if (!files.length && text.trim().length < 10) {
-      toast("Add your profile first", { description: "A screenshot of the top of your profile works best, or paste your name and bio.", tone: "error" });
-      return;
-    }
-    setState("busy");
-    try {
-      await onScore(text.trim(), await Promise.all(files.map(shrink)));
-      // The button shows its tick, then the score takes its place
-      setState("done");
-      await new Promise((done) => window.setTimeout(done, 700));
-      setEditing(false);
-      setFiles([]);
-      setText("");
-    } catch (err) {
-      toast("Couldn't score the profile", { description: err instanceof Error ? err.message : "Please try again.", tone: "error" });
-    } finally {
-      setState("idle");
-    }
+    if (picked.length && !busy) changeFiles((prev) => [...prev, ...picked].slice(0, 2));
   };
 
   const showResult = score && !editing;
@@ -294,6 +633,7 @@ export function ProfileScoreCard({
 
       {showResult ? (
         <div className="mt-5">
+          <WhoseProfile profile={score.profile} />
           {/* The score and what to fix stay in view beside the 12 parts. Only the parts share their grid,
               so the pinned column lets go where the parts end instead of sliding over the rewrites. */}
           <div className="grid gap-6 @4xl:grid-cols-[minmax(0,5fr)_minmax(0,7fr)] items-start">
@@ -404,6 +744,24 @@ export function ProfileScoreCard({
       ) : (
         <div className="mt-5 grid gap-6 @4xl:grid-cols-[minmax(0,7fr)_minmax(0,5fr)]">
           <div>
+            <AnimatePresence initial={false}>
+              {notMine && (
+                <motion.p
+                  key="not-mine"
+                  role="status"
+                  initial={{ height: 0, opacity: 0 }}
+                  animate={{ height: "auto", opacity: 1 }}
+                  exit={{ height: 0, opacity: 0 }}
+                  transition={{ duration: 0.25, ease: EASE_OUT }}
+                  className="overflow-hidden"
+                >
+                  <span className="flex items-start gap-2 pb-3 text-[15px] leading-relaxed text-ink">
+                    <ImagePlus className="mt-[3px] w-4 h-4 shrink-0" style={{ color: MARK.pink }} aria-hidden="true" />
+                    <span className="text-pretty">Add a screenshot of your own profile, the top part where your @username shows.</span>
+                  </span>
+                </motion.p>
+              )}
+            </AnimatePresence>
             <input
               ref={input}
               type="file"
@@ -432,9 +790,10 @@ export function ProfileScoreCard({
                       <img src={src} alt={`Screenshot ${i + 1}`} className="h-28 w-auto rounded-lg object-cover" />
                       <button
                         type="button"
-                        onClick={() => setFiles((prev) => prev.filter((_, j) => j !== i))}
+                        onClick={() => changeFiles((prev) => prev.filter((_, j) => j !== i))}
+                        disabled={busy}
                         aria-label={`Remove screenshot ${i + 1}`}
-                        className="absolute -top-2 -right-2 w-6 h-6 rounded-full bg-line text-ink flex items-center justify-center hover:bg-line-hover cursor-pointer"
+                        className="absolute -top-2 -right-2 w-6 h-6 rounded-full bg-line text-ink flex items-center justify-center hover:bg-line-hover cursor-pointer disabled:opacity-50 disabled:cursor-default"
                       >
                         <X className="w-3.5 h-3.5" />
                       </button>
@@ -444,7 +803,8 @@ export function ProfileScoreCard({
                     <button
                       type="button"
                       onClick={() => input.current?.click()}
-                      className="h-28 w-20 rounded-lg bg-raised hover:bg-hair text-muted flex items-center justify-center cursor-pointer"
+                      disabled={busy}
+                      className="h-28 w-20 rounded-lg bg-raised hover:bg-hair text-muted flex items-center justify-center cursor-pointer disabled:opacity-50 disabled:cursor-default"
                       aria-label="Add another screenshot"
                     >
                       <ImagePlus className="w-5 h-5" />
@@ -459,30 +819,44 @@ export function ProfileScoreCard({
                 </button>
               )}
             </div>
-            <label htmlFor="profile-text" className="block mt-4 text-[14px] text-soft">
-              Or paste your handle, name, bio and link
-            </label>
-            <textarea
-              id="profile-text"
-              value={text}
-              onChange={(e) => setText(e.target.value)}
-              rows={3}
-              maxLength={2000}
-              placeholder="@yourhandle, your name, your bio and the link in it"
-              className="mt-1.5 w-full rounded-[8px] bg-field border border-line-strong hover:border-line-hover focus:border-soft px-3.5 py-2.5 text-[14px] pointer-coarse:text-[16px] text-ink placeholder:text-muted outline-none resize-y transition-colors"
-            />
-            <div className="mt-4 flex flex-wrap items-center gap-3">
-              <Magnetic>
-                <ProgressButton state={state} label="Score my profile" busyLabel="Scoring your profile…" doneLabel="Scored" onClick={submit} seconds={12} primary />
-              </Magnetic>
-              {score && (
-                <button type="button" onClick={() => setEditing(false)} className="h-10 px-3 text-[14px] font-medium text-soft hover:text-ink cursor-pointer">
-                  Back to the last score
-                </button>
-              )}
-            </div>
-            {state === "busy" && <SlowNote className="mt-3" />}
-            <p className="mt-2 text-[13px] text-muted">Screenshots are only read to score your profile. They aren&apos;t saved.</p>
+            {/* Read first: the card asks "Is this you?" (or says no username shows) where the button was */}
+            <AnimatePresence initial={false} mode="wait">
+              <motion.div
+                key={!read ? "score" : read.username ? `is-this-you-${read.username}` : "no-username"}
+                initial={{ opacity: 0, y: 6 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -4 }}
+                transition={{ duration: 0.22, ease: EASE_OUT }}
+              >
+                {!read ? (
+                  <>
+                    <div className="mt-4 flex flex-wrap items-center gap-3">
+                      <Magnetic>
+                        <ProgressButton state={reading} label="Score my profile" busyLabel="Reading your username…" doneLabel="Read" onClick={readUsername} seconds={4} primary />
+                      </Magnetic>
+                      {score && (
+                        <button type="button" onClick={() => setEditing(false)} className="h-10 px-3 text-[14px] font-medium text-soft hover:text-ink cursor-pointer">
+                          Back to the last score
+                        </button>
+                      )}
+                    </div>
+                    {reading === "busy" && <SlowNote className="mt-3" />}
+                  </>
+                ) : read.username ? (
+                  <IsThisYou
+                    profile={read.profile ?? { username: read.username, fullName: read.fullName, from: "screenshot" }}
+                    problem={read.problem}
+                    thumb={previews[0]}
+                    state={scoring}
+                    onYes={() => scoreIt(read.username)}
+                    onNo={notMe}
+                  />
+                ) : (
+                  <NoUsername state={scoring} onScoreAnyway={() => scoreIt()} />
+                )}
+              </motion.div>
+            </AnimatePresence>
+            <p className="mt-3 text-[13px] text-muted">Screenshots are only read to score your profile. They aren&apos;t saved.</p>
           </div>
           <div className="rounded-[8px] bg-raised px-5 py-4">
             <h3 className="text-[15px] font-semibold text-ink">What Loopy checks, out of 100</h3>
@@ -500,6 +874,160 @@ export function ProfileScoreCard({
         </div>
       )}
     </section>
+  );
+}
+
+// ─── Whose profile it is ───
+
+/** Their picture, or the first letter of their name when there isn't one. */
+function Avatar({ picture, label, size }: { picture?: string; label?: string; size: number }) {
+  const ring = { boxShadow: `0 0 0 2px var(--c-surface), 0 0 0 3.5px ${fade(LINE.pink, 70)}` };
+  if (picture) {
+    // A small data: URL kept with the score (Instagram's own picture links expire)
+    // eslint-disable-next-line @next/next/no-img-element
+    return <img src={picture} alt="" width={size} height={size} className="shrink-0 rounded-full object-cover" style={{ width: size, height: size, ...ring }} />;
+  }
+  const letter = label?.replace(/^@/, "").charAt(0).toUpperCase();
+  return (
+    <span
+      aria-hidden="true"
+      className="shrink-0 rounded-full flex items-center justify-center font-semibold"
+      style={{ width: size, height: size, background: TINT.pink, color: MARK.pink, fontSize: Math.round(size * 0.42), ...ring }}
+    >
+      {letter || <AtSign style={{ width: size * 0.45, height: size * 0.45 }} />}
+    </span>
+  );
+}
+
+const READ_FROM: Record<ScoredProfile["from"], string> = {
+  instagram: "Read from Instagram",
+  screenshot: "Read from your screenshot",
+  text: "From what you pasted",
+};
+
+/** At the top of a score: whose profile was scored, so a mistyped username shows at once. */
+function WhoseProfile({ profile }: { profile?: ScoredProfile }) {
+  if (!profile) return null; // scored before usernames were kept
+  const { username, fullName } = profile;
+  return (
+    <div className="mb-6 flex items-center gap-3.5 min-w-0">
+      <Avatar picture={profile.picture} label={fullName || username} size={44} />
+      <div className="min-w-0">
+        {username ? (
+          <>
+            <p className="text-[17px] font-semibold text-ink break-all">@{username}</p>
+            <p className="mt-0.5 text-[14px] text-soft text-pretty">
+              {fullName ? `${fullName} · ` : ""}
+              {READ_FROM[profile.from]}
+            </p>
+          </>
+        ) : (
+          <>
+            <p className="text-[16px] font-semibold text-ink">
+              {profile.from === "text" ? "No username in what you pasted" : "Username not visible in the screenshot"}
+            </p>
+            <p className="mt-0.5 text-[14px] text-soft">Check that this is your profile.</p>
+          </>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/** The profile Loopy read off the screenshot: Instagram's copy, or just what the screenshot showed. */
+type CardProfile = Omit<InstagramProfile, "from"> & { from: InstagramProfile["from"] | "screenshot" };
+
+/** The profile whose username Loopy read off the screenshot, to confirm before anything is scored. */
+function IsThisYou({
+  profile,
+  problem,
+  thumb,
+  state,
+  onYes,
+  onNo,
+}: {
+  profile: CardProfile;
+  /** Why Instagram's copy is missing, when the card shows only what the screenshot gave */
+  problem?: ScreenshotRead["problem"];
+  /** The first screenshot, shown in place of the profile photo when Instagram's copy is missing */
+  thumb?: string;
+  state: ProgressState;
+  onYes: () => void;
+  onNo: () => void;
+}) {
+  const fromScreenshot = profile.from === "screenshot";
+  const counts = [
+    [profile.posts, "posts"],
+    [profile.followers, "followers"],
+    [profile.following, "following"],
+  ].filter((c): c is [string, string] => Boolean(c[0]));
+  return (
+    <div role="group" aria-labelledby="is-this-you" aria-live="polite" className="mt-4 rounded-[10px] border p-4 sm:p-5" style={{ background: TINT.pink, borderColor: fade(LINE.pink, 35) }}>
+      <h3 id="is-this-you" className="flex items-center gap-2 text-[15px] font-semibold" style={{ color: MARK.pink }}>
+        <UserRoundCheck className="w-4 h-4" aria-hidden="true" />
+        Is this you?
+      </h3>
+      <div className="mt-3 flex items-center gap-3.5 min-w-0">
+        {fromScreenshot && thumb ? (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img src={thumb} alt="" className="h-16 w-12 shrink-0 rounded-[6px] object-cover object-top" style={{ boxShadow: `0 0 0 1.5px ${fade(LINE.pink, 70)}` }} />
+        ) : (
+          <Avatar picture={profile.picture} label={profile.fullName || profile.username} size={56} />
+        )}
+        <div className="min-w-0">
+          <p className="text-[17px] font-semibold text-ink break-all">@{profile.username}</p>
+          {profile.fullName && <p className="mt-0.5 text-[15px] text-body break-words">{profile.fullName}</p>}
+        </div>
+      </div>
+      {fromScreenshot ? (
+        <p className="mt-3 text-[14px] leading-relaxed text-soft text-pretty">
+          {problem === "notFound" ? "Instagram didn't show us this profile" : "Instagram didn't let us in just now"}, so this is what your screenshot shows.
+        </p>
+      ) : (
+        <p className={`mt-3 text-[15px] leading-relaxed whitespace-pre-line line-clamp-4 ${profile.bio ? "text-ink" : "text-muted"}`}>{profile.bio || "No bio yet."}</p>
+      )}
+      {counts.length > 0 && (
+        <p className="mt-2.5 flex flex-wrap gap-x-4 gap-y-1 text-[14px] text-soft">
+          {counts.map(([n, what]) => (
+            <span key={what}>
+              <span className="font-semibold text-ink tabular-nums">{n}</span> {what}
+            </span>
+          ))}
+        </p>
+      )}
+      {profile.from === "google" && <p className="mt-2 text-[13px] text-muted">From Google&apos;s copy of your profile, so it may be a few days old.</p>}
+      <div className="mt-4 flex flex-wrap items-center gap-2.5">
+        <ProgressButton
+          state={state}
+          label="Yes, score this profile"
+          busyLabel="Scoring your profile…"
+          doneLabel="Scored"
+          onClick={onYes}
+          seconds={12}
+          primary
+        />
+        <button type="button" onClick={onNo} disabled={state !== "idle"} className={SECONDARY_INLINE}>
+          Not me
+        </button>
+      </div>
+      {state === "busy" && <SlowNote className="mt-3" />}
+    </div>
+  );
+}
+
+/** No username could be read off the screenshot: ask for the top of the profile, or score it anyway. */
+function NoUsername({ state, onScoreAnyway }: { state: ProgressState; onScoreAnyway: () => void }) {
+  return (
+    <div className="mt-4">
+      <p role="status" className="flex items-start gap-2 text-[15px] leading-relaxed text-ink">
+        <CircleAlert className="mt-[4px] w-4 h-4 shrink-0" style={{ color: MARK.pink }} aria-hidden="true" />
+        <span className="text-pretty">We couldn&apos;t read a username in this screenshot. Add one of the top of your profile, where your @username shows.</span>
+      </p>
+      <div className="mt-3 pl-6">
+        <ProgressButton state={state} label="Score it anyway" busyLabel="Scoring your profile…" doneLabel="Scored" onClick={onScoreAnyway} seconds={12} />
+      </div>
+      {state === "busy" && <SlowNote className="mt-3 pl-6" />}
+    </div>
   );
 }
 

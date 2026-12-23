@@ -24,7 +24,7 @@ async function main() {
   const { emailSender, sendEmail } = await import("../src/lib/email/brevo");
   const { getSession } = await import("../src/lib/intelligence/store");
   const { stripDashes } = await import("../src/lib/intelligence/humanize");
-  const { latestPlan, planEmailHtml, planEmailSubject, planEmailText } = await import("../src/lib/plan-email/plan");
+  const { latestPlan, planEmailHtml, planEmailSubject, planEmailText, planStepDates } = await import("../src/lib/plan-email/plan");
   const { writeGuides } = await import("../src/lib/plan-email/guides");
   const { getSiteUrl } = await import("../src/lib/seo");
 
@@ -48,6 +48,7 @@ async function main() {
     company: session.onboardingInput?.companyName || session.companyIntelligence?.name || "your business",
     steps: plan.steps,
     stepIndex: day - 1,
+    dates: planStepDates(plan),
     guide: guides?.[day - 1] ?? null,
     planUrl: `${site}/intelligence?session=${encodeURIComponent(sessionId)}`,
     manageUrl: `${site}/profile#settings-plan-email`,

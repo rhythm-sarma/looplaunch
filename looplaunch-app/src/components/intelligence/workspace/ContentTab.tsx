@@ -3,8 +3,8 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { Copy, TextQuote } from "lucide-react";
-import { dayShort, SCRIPT_FORMAT, scriptDayLabels, scriptText, statusOf, type StrategyRef } from "@/lib/intelligence/plan";
-import type { ContentPreview, ContentTool, ScriptStatus, StrategyPlan, VideoScript } from "@/lib/intelligence/types";
+import { dayShortLabel, SCRIPT_FORMAT, scriptDayLabels, scriptText, statusOf, type StrategyRef } from "@/lib/intelligence/plan";
+import type { ScriptStatus, StrategyPlan, VideoScript } from "@/lib/intelligence/types";
 import SlideCommit from "@/components/reactbits/SlideCommit";
 import { MiniTick } from "@/components/ui/MiniTick";
 import { ProgressButton, type ProgressState } from "@/components/ui/ProgressButton";
@@ -13,8 +13,7 @@ import { toast } from "@/lib/toast";
 import { display, sectionTitle } from "./display-font";
 import { LINE, MARK, SCRIPT_PART, TINT } from "./plan-look";
 import { EASE_OUT, rise } from "./tabs";
-import { ToolCards, type Origin } from "./ToolCards";
-import { CaptionBlock, HookLab, ProfileScoreCard } from "./InstagramTools";
+import { CaptionBlock, HookLab } from "./InstagramTools";
 import { SlowNote } from "./SlowNote";
 import { ContentChecklist, StatusPicker } from "./ContentChecklist";
 
@@ -33,16 +32,12 @@ interface ContentTabProps {
   /** A jump here from a day's "View the script" or the mind map */
   focus: ContentFocus | null;
   onAskAbout: (prompt: string) => void;
-  onOpenTool: (tool: ContentTool, origin: Origin) => void;
-  /** What the tools found, when they have run: the first look on their cards */
-  preview?: ContentPreview;
   onOpenDay: (day: number) => void;
   /** Captions for scripts written before captions came with them (one call for all) */
   onWriteCaptions: () => Promise<unknown>;
   /** The hook lab for one script (one call, then saved) */
   onLoadHooks: (scriptId: string) => Promise<unknown>;
   onUseHook: (scriptId: string, index: number) => Promise<unknown>;
-  onScoreProfile: (text: string, images: Blob[]) => Promise<unknown>;
   /** The checklist: to film, editing, ready to post, posted (saved, no AI) */
   onSetStatus: (scriptId: string, status: ScriptStatus) => void;
   /** The tab's own questions, under the scripts */
@@ -62,13 +57,10 @@ export function ContentTab({
   onWriteScripts,
   focus,
   onAskAbout,
-  onOpenTool,
-  preview,
   onOpenDay,
   onWriteCaptions,
   onLoadHooks,
   onUseHook,
-  onScoreProfile,
   onSetStatus,
   children,
 }: ContentTabProps) {
@@ -109,10 +101,7 @@ export function ContentTab({
         </>
       )}
 
-      <ProfileScoreCard score={strategy.message.profileScore} onScore={onScoreProfile} />
-
-      <ToolCards preview={preview} onOpen={onOpenTool} />
-
+      {/* The content tools and the Instagram score have their own tab since 2026-12-23 (PostTab.tsx) */}
       {children}
     </div>
   );
@@ -161,7 +150,7 @@ function WriteScripts({
               <>
                 {" "}
                 {videoDays.length === 1 ? "One day" : `${videoDays.length} days`} of your plan call for a video:{" "}
-                <span className="text-body">{videoDays.map((d) => dayShort(d.day)).join(", ")}</span>.
+                <span className="text-body">{videoDays.map(dayShortLabel).join(", ")}</span>.
               </>
             )}
           </p>
@@ -376,7 +365,7 @@ function Scripts({
                 <Part part="opening" name="First 3 seconds">
                   <p className="text-[17px] leading-snug font-semibold text-ink text-pretty">{s.hook}</p>
                   {s.openingShot && <p className="mt-1.5 text-[14px] leading-relaxed text-body text-pretty">{s.openingShot}</p>}
-                  <HookLab options={s.hookOptions} onLoad={() => onLoadHooks(s.id)} onUse={(i) => onUseHook(s.id, i)} />
+                  <HookLab options={s.hookOptions} current={{ hook: s.hook, onScreenText: s.onScreenText }} onLoad={() => onLoadHooks(s.id)} onUse={(i) => onUseHook(s.id, i)} />
                 </Part>
                 <Part part="say" name="What to say">
                   <p className="text-[15px] leading-[1.65] text-ink whitespace-pre-line text-pretty">{s.say}</p>

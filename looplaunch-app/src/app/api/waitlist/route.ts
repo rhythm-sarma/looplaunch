@@ -31,6 +31,7 @@ import { cleanFirstName, isBlockedName } from "@/lib/waitlist/names";
 import { parseRun, replay } from "@/lib/waitlist/snake";
 import type { JoinResponse } from "@/lib/waitlist/types";
 import { LIMITS, clientAddress, takeToken } from "@/lib/security/rate-limit";
+import { readJson } from "@/lib/security/request-body";
 
 const WAITLIST_TABLE = "waitlist";
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
@@ -48,7 +49,7 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "Too many tries. Please wait a minute." }, { status: 429, headers: { "Retry-After": String(limited.retryAfterSec) } });
   }
 
-  const body = (await request.json().catch(() => ({}))) as {
+  const body = (await readJson(request)) as {
     email?: unknown;
     firstName?: unknown;
     consent?: unknown;

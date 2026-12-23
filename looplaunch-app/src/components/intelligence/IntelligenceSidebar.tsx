@@ -305,7 +305,7 @@ export function IntelligenceSidebar({
 
                 {ai && (
                   <div>
-                    <p className="text-[12px] font-medium text-muted mb-1">Loopy&apos;s answer (AI, not from Google)</p>
+                    <p className="text-[12px] font-medium text-muted mb-1">Loopy&apos;s answer</p>
                     {!q.googleAnswer && <p className="text-[13px] text-body leading-relaxed whitespace-pre-line">{ai.text}</p>}
                     {ai.tip && (
                       <p className="mt-1.5 text-[12px] text-ink leading-relaxed pl-2.5 border-l-2 border-line-hover">
@@ -371,8 +371,9 @@ export function IntelligenceSidebar({
         inTab
           ? // The Research tab: the title and the three counts on the left, the list beside them at a readable width
             "w-full flex flex-col lg:grid lg:grid-cols-[272px_minmax(0,1fr)] rounded-[12px] bg-surface overflow-hidden [overflow-wrap:anywhere]"
-          : // Beside the strategy: it stays in view between the tabs and the question bar, and scrolls inside
-            `w-full lg:w-84 xl:w-96 shrink-0 flex-col rounded-[12px] bg-surface overflow-hidden [overflow-wrap:anywhere] lg:sticky lg:top-[124px] lg:max-h-[calc(100dvh-240px)] ${
+          : // Beside the strategy: it stays in view between the tabs and the question bar, and scrolls inside.
+            // A grey panel (globals.css, .ll-intel), so the research reads apart from the coloured strategy.
+            `w-full lg:w-84 xl:w-96 shrink-0 flex-col rounded-[12px] bg-intel ll-intel overflow-hidden [overflow-wrap:anywhere] lg:sticky lg:top-[124px] lg:max-h-[calc(100dvh-240px)] ${
               hiddenBelowLg ? "hidden lg:flex" : "flex"
             }`
       }
@@ -900,7 +901,7 @@ export function IntelligenceSidebar({
               </AnimatePresence>
 
               <p className="text-[12px] text-muted leading-relaxed">
-                Only companies the search results confirm are listed. The match score adds product similarity (Gemini&apos;s read of the
+                Only companies the search results confirm are listed. The match score adds product similarity (Loopy&apos;s read of the
                 results), how many of the same searches they appear on, and whether they advertise there. It isn&apos;t a probability
                 and doesn&apos;t measure size, revenue, price or location.
               </p>
@@ -913,7 +914,7 @@ export function IntelligenceSidebar({
 
       <div className={`px-4 py-2.5 border-t border-hair text-[12px] text-muted ${inTab ? "lg:col-span-2 lg:px-6" : ""}`}>
         <div className="flex items-center justify-between gap-2">
-          <span>Google results via SerpApi, web research via Tavily</span>
+          <span>From Google search results and the web</span>
           {!intel.locked && intel.limitations.length > 0 && (
             <button onClick={() => setShowNotes((s) => !s)} className="shrink-0 text-soft hover:text-ink cursor-pointer">
               {showNotes ? "Hide notes" : `Notes (${intel.limitations.length})`}

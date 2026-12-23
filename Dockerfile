@@ -1,7 +1,8 @@
 # ─────────────────────────────────────────────────────────
 # Loop Launch Next.js Web App — Render Production Dockerfile
 # ─────────────────────────────────────────────────────────
-FROM node:20-alpine AS builder
+# Node 22: gets security fixes until April 2027 (Node 20 stopped in April 2026)
+FROM node:22-alpine AS builder
 
 WORKDIR /app
 
@@ -34,7 +35,7 @@ ENV NEXT_PUBLIC_SUPABASE_URL=$NEXT_PUBLIC_SUPABASE_URL \
 RUN npm run build
 
 # ─── Production Runner ───
-FROM node:20-alpine AS runner
+FROM node:22-alpine AS runner
 
 WORKDIR /app
 
@@ -42,8 +43,11 @@ ENV NODE_ENV=production
 ENV NEXT_TELEMETRY_DISABLED=1
 ENV PORT=3000
 
-# Copy entire application and build output
-COPY --from=builder /app ./
+# Copy entire application and build output, owned by the account it runs as: Next.js writes to .next/cache
+COPY --from=builder --chown=node:node /app ./
+
+# Not root, so a break-in through the app can't change the rest of the container
+USER node
 
 EXPOSE 3000
 

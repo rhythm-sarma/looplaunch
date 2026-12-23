@@ -1,4 +1,4 @@
-import { Captions, ChartNoAxesColumn, Clapperboard, Clock, Compass, Eye, Filter, Hash, Megaphone, MessageCircle, Mic, Newspaper, PencilLine, Play, Repeat2, Send, Store, TextQuote, Users, Video, type LucideIcon } from "lucide-react";
+import { Captions, ChartNoAxesColumn, Clapperboard, Clock, Compass, Eye, Filter, Hash, Megaphone, MessageCircle, Mic, Newspaper, PencilLine, Repeat2, Send, Store, TextQuote, Users, Video, type LucideIcon } from "lucide-react";
 import { dayKind, type DayKind } from "@/lib/intelligence/day-kind";
 import type { ContentTool } from "@/lib/intelligence/types";
 
@@ -36,10 +36,9 @@ export const SCRIPT_PART = {
   cta: { Icon: Send, tone: "green" },
 } as const satisfies Record<string, { Icon: LucideIcon; tone: Tone | undefined }>;
 
-/** The four content tools, the same on the Content tab's cards and in the window they open. */
+/** The three content tools, the same on the Content tab's cards and in the window they open. */
 export const TOOL: Record<ContentTool, { Icon: LucideIcon; tone: Tone; title: string }> = {
   time: { Icon: Clock, tone: "purple", title: "Best time to post" },
-  videos: { Icon: Play, tone: "red", title: "Videos to learn from" },
   news: { Icon: Newspaper, tone: "blue", title: "News to post about" },
   keywords: { Icon: Hash, tone: "green", title: "Words people search" },
 };

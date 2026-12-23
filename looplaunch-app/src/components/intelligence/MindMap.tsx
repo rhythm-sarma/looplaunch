@@ -4,7 +4,6 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { CalendarDays, ChartNoAxesColumn, Check, ChevronRight, Clapperboard, Compass, Maximize2, Minus, PencilLine, Plus, Scale, X, type LucideIcon } from "lucide-react";
 import type { MindMapBranch, MindMapData, MindMapLeaf, MindMapLink } from "@/lib/intelligence/mind-map";
-import { LoopyMascot } from "@/components/loopy/LoopyMascot";
 import { PRIMARY_INLINE } from "@/components/ui/fields";
 import { Magnetic } from "@/components/ui/Magnetic";
 import { SearchExpand } from "@/components/ui/SearchExpand";
@@ -33,6 +32,8 @@ const EASE_OUT = [0.22, 1, 0.36, 1] as const;
 
 // ─── Layout (world units: pixels at 100% zoom) ───
 const ROOT = { w: 196, h: 58 };
+/** The centre fits the business's name (about 8.5px a letter at 15px, plus its 16px sides), so a short name isn't lost in a wide box; a long one wraps to two lines at ROOT.w. */
+const rootWidth = (name: string) => Math.round(Math.min(ROOT.w, Math.max(132, name.length * 8.5 + 32)));
 const BRANCH = { w: 162, h: 42 };
 const LEAF = { w: 268, h: 36 };
 /** Centre of the map to a branch's centre */
@@ -127,7 +128,7 @@ function sidesOf(branches: MindMapBranch[]): ("left" | "right")[] {
 }
 
 function layout(data: MindMapData) {
-  const root: MapNode = { id: "root", kind: "root", x: 0, y: 0, ...ROOT, side: 1, label: data.root };
+  const root: MapNode = { id: "root", kind: "root", x: 0, y: 0, ...ROOT, w: rootWidth(data.root), side: 1, label: data.root };
   const nodes: MapNode[] = [root];
   const edges: { from: MapNode; to: MapNode }[] = [];
   const sides = sidesOf(data.branches);
@@ -541,7 +542,7 @@ export function MindMapView({ data, onOpenLink }: MindMapViewProps) {
                   title={n.leaf?.title ?? n.label}
                   className={`relative w-full h-full flex items-center gap-2 border transition-[opacity,background-color,border-color,color] duration-200 cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-ink focus-visible:ring-offset-2 ${
                     n.kind === "root"
-                      ? "rounded-[12px] justify-center gap-2.5 px-3 text-[15px] font-semibold leading-[1.2] text-left"
+                      ? "rounded-[12px] justify-center px-4 text-[15px] font-semibold leading-[1.2] text-center"
                       : n.kind === "branch"
                         ? "rounded-[10px] px-3 text-[14px] font-semibold"
                         : "rounded-[8px] px-3 text-[13px]"
@@ -549,10 +550,7 @@ export function MindMapView({ data, onOpenLink }: MindMapViewProps) {
                   style={{ ...look, "--tw-ring-offset-color": CANVAS } as React.CSSProperties}
                 >
                   {n.kind === "root" ? (
-                    <>
-                      <LoopyMascot size={36} mood="hover" className="ll-loopy-ring rounded-full" />
-                      <span className="line-clamp-2 [overflow-wrap:anywhere]">{n.label}</span>
-                    </>
+                    <span className="line-clamp-2 text-balance [overflow-wrap:anywhere]">{n.label}</span>
                   ) : n.kind === "branch" ? (
                     <>
                       {Icon && <Icon className="w-4 h-4 shrink-0" aria-hidden="true" />}

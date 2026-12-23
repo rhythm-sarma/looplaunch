@@ -7,7 +7,9 @@
  * per network address otherwise.
  */
 
+import { isIPv6 } from "node:net";
 import { NextResponse } from "next/server";
+import { ipv6Groups, wrappedIPv4 } from "./ipv6";
 
 export interface Limit {
   /** Requests allowed in the window */
@@ -26,14 +28,24 @@ export const LIMITS = {
   ask: { max: 40, windowMs: 10 * MINUTE },
   /** A quick answer to a buyer question in Search intel */
   quickAnswer: { max: 60, windowMs: 10 * MINUTE },
-  /** The ☰ menu's content tools (6 searches when an analysis doesn't have them yet) */
+  /** The ☰ menu's content tools (5 searches when an analysis doesn't have them yet) */
   content: { max: 15, windowMs: HOUR },
   /** Laying a strategy out for the tabs, or writing its scripts: one AI call each */
   plan: { max: 20, windowMs: HOUR },
   /** Ticking a day off: no AI, just a save */
   planTick: { max: 120, windowMs: 10 * MINUTE },
+  /** "Change Tuesday's script": one AI call per new option (approving one is a save, counted as planTick) */
+  scriptChange: { max: 30, windowMs: HOUR },
+  /** Deleting a question and Loopy's answer: no AI, just a save */
+  messageDelete: { max: 60, windowMs: 10 * MINUTE },
   /** A pitch deck upload (read on the server) */
   deck: { max: 15, windowMs: HOUR },
+  /** Finding an Instagram profile by its username: free, but Instagram stops answering a server that asks too often */
+  instagram: { max: 20, windowMs: 10 * MINUTE },
+  /** Its Google step, when Instagram won't answer: one SerpApi search each */
+  instagramGoogle: { max: 5, windowMs: HOUR },
+  /** Reading the @username off a profile screenshot (one tiny AI call), then finding that profile */
+  profileRead: { max: 10, windowMs: 10 * MINUTE },
   /** Starting daily emails or sending a test agenda: each sends an email */
   email: { max: 10, windowMs: HOUR },
   /** The public waitlist form */
@@ -73,16 +85,21 @@ export function takeToken(key: string, limit: Limit, now = Date.now()): { ok: tr
  * The visitor's network address. Cloudflare sits in front of looplaunch.co and sets
  * CF-Connecting-IP itself (a visitor can't fake it); X-Forwarded-For's first entry is whatever
  * the client sent, so it's only a last resort.
+ *
+ * An IPv6 connection comes with a whole block of addresses (a /64) and can switch between them at
+ * will, so the block counts as one visitor: "2001:db8:1:2::/64".
  */
 export function clientAddress(request: Request): string {
   const h = request.headers;
-  return (
+  const address =
     h.get("cf-connecting-ip")?.trim() ||
     h.get("true-client-ip")?.trim() ||
     h.get("x-real-ip")?.trim() ||
     h.get("x-forwarded-for")?.split(",").pop()?.trim() ||
-    "unknown"
-  );
+    "unknown";
+  if (!isIPv6(address)) return address;
+  const groups = ipv6Groups(address);
+  return wrappedIPv4(groups) ?? `${groups.slice(0, 4).map((group) => group.toString(16)).join(":")}::/64`;
 }
 
 /**

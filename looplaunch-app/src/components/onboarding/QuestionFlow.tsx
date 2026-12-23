@@ -3,6 +3,7 @@
 import { useState, useRef, useEffect, useCallback } from "react";
 import { useRouter } from "next/navigation";
 import { motion, AnimatePresence } from "motion/react";
+import { CalendarDays, Rocket } from "lucide-react";
 import { BriefPanel } from "./BriefPanel";
 import JellyRadio from "@/components/reactbits/JellyRadio";
 import SlideCommit from "@/components/reactbits/SlideCommit";
@@ -22,9 +23,13 @@ import {
   THIRTY_DAY_GOAL_OPTIONS,
 } from "@/lib/onboarding/types";
 import { isValidUrl, normalizeUrl } from "@/lib/onboarding/validation";
+import { MAX_START_DAYS, addDays, chosenStart, daysBetween, isYmd, localYmd, longDate, shortDayDate, startAnswerText } from "@/lib/intelligence/start-date";
 
 /** The slider is drawn at a fixed pixel width; this is the most it gets when the column has room. */
 const SLIDER_WIDTH = 340;
+
+/** The nine questions in STEPS, then "When do you want to start?" (this page only, after the optional deck). */
+const QUESTION_COUNT = TOTAL_QUESTION_STEPS + 1;
 
 /**
  * The width for a fixed-width control inside the element the returned ref is put on: `max`, or
@@ -62,9 +67,9 @@ const MULTI_SELECT_OPTIONS: Record<string, string[]> = {
 };
 
 /**
- * The nine questions on the signed-in New analysis page (/new), then an optional pitch deck upload:
- * each question on the left, the visitor's brief filling in on the right, then a slide to start
- * the research.
+ * The nine questions on the signed-in New analysis page (/new), then an optional pitch deck upload
+ * and "When do you want to start?": each question on the left, the visitor's brief filling in on
+ * the right, then a slide to start the research.
  */
 export function QuestionFlow() {
   const router = useRouter();
@@ -84,6 +89,18 @@ export function QuestionFlow() {
   const [submitError, setSubmitError] = useState("");
   const [sliderRef, sliderWidth] = useFitWidth(SLIDER_WIDTH);
   const startedSession = useRef<string | null>(null);
+
+  // ─── "When do you want to start?" (after the pitch deck, before the review) ───
+  // Asked until it's answered; "Edit" in the review asks it again.
+  const [editingStart, setEditingStart] = useState(false);
+  // The card just tapped, before the answer is saved (so its highlight shows first)
+  const [startChoice, setStartChoice] = useState<"today" | "later" | null>(null);
+  // The date in the picker, once touched; until then the saved one
+  const [startDraft, setStartDraft] = useState<string | null>(null);
+  const [startError, setStartError] = useState("");
+  const savedStart = isYmd(data.startDate) ? data.startDate : "";
+  const startShown = startChoice ?? (data.startDate === "today" ? "today" : savedStart ? "later" : null);
+  const pickedStart = startDraft ?? savedStart;
 
   // ─── Website step state (step 1) ───
   const [domainInput, setDomainInput] = useState(() => {
@@ -240,6 +257,30 @@ export function QuestionFlow() {
     goNext();
   };
 
+  // ─── Start handlers: "today" is kept as a word and becomes the founder's own date when the research starts ───
+  const answerStart = (value: string) => {
+    updateField("startDate", value);
+    setEditingStart(false);
+    setStartChoice(null);
+    setStartError("");
+  };
+
+  const chooseToday = () => {
+    setStartChoice("today");
+    setStartError("");
+    // Moves on once the chosen card has had a moment to light up, like the other one-tap questions
+    setTimeout(() => answerStart("today"), 420);
+  };
+
+  const confirmStartDate = () => {
+    const today = localYmd();
+    if (!isYmd(pickedStart) || pickedStart < today || daysBetween(today, pickedStart) > MAX_START_DAYS) {
+      setStartError(`Pick a day from today to ${longDate(addDays(today, MAX_START_DAYS))}.`);
+      return;
+    }
+    answerStart(pickedStart);
+  };
+
   // ─── Launch intelligence pipeline ───
   // The slider waits on this promise: it spins while the request runs, then shows done or the error.
   const startResearch = async () => {
@@ -249,7 +290,8 @@ export function QuestionFlow() {
       res = await fetch("/api/intelligence/gather", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(data),
+        // The day their 7 days start, as a date in their own time zone (never the server's)
+        body: JSON.stringify({ ...data, startDate: chosenStart(data.startDate, localYmd()) }),
       });
     } catch (err) {
       setSubmitError("Network error. Please check your connection.");
@@ -280,6 +322,8 @@ export function QuestionFlow() {
   const isReviewStep = currentStep.key === "review";
   const isTextStep =
     !isWebsiteStep && !isSingleSelectStep && !isMultiSelectStep && !isUploadStep && !isReviewStep;
+  // The start question shows in the review's place until it's answered, and again from "Edit"
+  const askStart = isReviewStep && (!data.startDate || editingStart);
 
   // Get current single-select value
   const currentSingleVal = currentField
@@ -379,7 +423,7 @@ export function QuestionFlow() {
               errorLine("hero-website-error", websiteError)
             ) : (
               <p id="hero-website-note" className="mt-3 text-[15px] text-soft pl-4">
-                Nine quick questions and an optional pitch deck, then the research runs.
+                Ten quick questions and an optional pitch deck, then the research runs.
               </p>
             )}
           </div>
@@ -547,8 +591,108 @@ export function QuestionFlow() {
         </motion.div>
       )}
 
+      {/* START STEP: when the 7 days begin, so each day of the plan is a real date (the founder, 2026-12-22) */}
+      {askStart && (
+        <motion.div key="step-start" {...stepMotion} className="w-full">
+          {stepHeading("When do you want to start?")}
+          {stepSubtext("Your 7-day plan begins on this day, so every day of it has a real date.")}
+          <div role="radiogroup" aria-label="When do you want to start?" className="w-full max-w-lg grid sm:grid-cols-2 gap-2">
+            {(
+              [
+                { id: "today", Icon: Rocket, title: "Start today", note: longDate(localYmd()), onPick: chooseToday },
+                {
+                  id: "later",
+                  Icon: CalendarDays,
+                  title: "Pick a date",
+                  note: `Up to ${MAX_START_DAYS} days from now`,
+                  onPick: () => {
+                    setStartChoice("later");
+                    setStartError("");
+                  },
+                },
+              ] as const
+            ).map(({ id, Icon, title, note, onPick }) => {
+              const on = startShown === id;
+              return (
+                <button
+                  key={id}
+                  type="button"
+                  role="radio"
+                  aria-checked={on}
+                  onClick={onPick}
+                  className={`flex items-start gap-3 w-full rounded-xl border px-4 py-3.5 text-left cursor-pointer transition-[background-color,border-color,transform] duration-200 active:scale-[0.98] outline-none focus-visible:ring-2 focus-visible:ring-violet ${
+                    on ? "bg-violet/15 border-violet" : "bg-tile border-line-strong hover:bg-field hover:border-line-hover"
+                  }`}
+                >
+                  <Icon className={`w-5 h-5 mt-0.5 shrink-0 transition-colors ${on ? "text-violet" : "text-muted"}`} aria-hidden="true" />
+                  <span className="min-w-0">
+                    <span className="block text-[16px] font-medium text-ink">{title}</span>
+                    <span className="block mt-0.5 text-[14px] text-soft">{note}</span>
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+
+          <AnimatePresence initial={false}>
+            {startShown === "later" && (
+              <motion.div
+                key="start-picker"
+                initial={{ opacity: 0, height: 0 }}
+                animate={{ opacity: 1, height: "auto" }}
+                exit={{ opacity: 0, height: 0 }}
+                transition={{ duration: 0.24, ease: "easeOut" }}
+                className="w-full max-w-lg overflow-hidden"
+              >
+                <label htmlFor="start-date-input" className="block mt-6 text-[15px] text-soft mb-2">
+                  Your day 1
+                </label>
+                <div
+                  className={`flex items-center w-full h-14 pl-4 pr-1.5 gap-2 rounded-full bg-tile border transition-colors ${
+                    startError ? "border-error" : "border-line-strong hover:border-line-hover focus-within:border-violet"
+                  }`}
+                >
+                  <input
+                    id="start-date-input"
+                    type="date"
+                    min={localYmd()}
+                    max={addDays(localYmd(), MAX_START_DAYS)}
+                    value={pickedStart}
+                    onChange={(e) => {
+                      setStartDraft(e.target.value);
+                      if (startError) setStartError("");
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") {
+                        e.preventDefault();
+                        confirmStartDate();
+                      }
+                    }}
+                    aria-invalid={!!startError}
+                    aria-describedby={startError ? "start-date-error" : "start-date-note"}
+                    className="flex-1 min-w-0 bg-transparent text-[17px] text-ink focus:outline-none border-0 outline-none ring-0 p-0 cursor-pointer"
+                  />
+                  <button onClick={confirmStartDate} className={`${primaryButton} shrink-0`}>
+                    Continue
+                  </button>
+                </div>
+                {startError ? (
+                  errorLine("start-date-error", startError)
+                ) : (
+                  <p id="start-date-note" className="mt-3 text-[15px] text-soft pl-4">
+                    {isYmd(pickedStart) && pickedStart >= localYmd()
+                      ? `Your 7 days: ${shortDayDate(pickedStart)} to ${shortDayDate(addDays(pickedStart, 6))}.`
+                      : `Any day from today to ${longDate(addDays(localYmd(), MAX_START_DAYS))}.`}
+                  </p>
+                )}
+              </motion.div>
+            )}
+          </AnimatePresence>
+        </motion.div>
+      )}
+
       {/* REVIEW STEP: React Bits SlideCommit, slide to start the research (it runs paid searches, so it asks for intent) */}
-      {isReviewStep && (
+      {isReviewStep && !askStart && (
         <motion.div key="step-review" {...stepMotion} className="w-full">
           {stepHeading("Here's what we have so far.")}
           {stepSubtext("Check your answers, or edit any of them before the research starts.")}
@@ -572,6 +716,15 @@ export function QuestionFlow() {
                 </div>
               );
             })}
+            <div className="px-4 py-3 rounded-xl bg-tile border border-line flex items-center justify-between gap-3">
+              <div className="flex-1 min-w-0">
+                <p className="text-[13px] text-muted truncate">When do you want to start?</p>
+                <p className="text-[15px] text-ink truncate">{startAnswerText(data.startDate, localYmd())}</p>
+              </div>
+              <button onClick={() => setEditingStart(true)} className="link-quiet text-[14px] text-soft hover:text-strong px-2 py-1 cursor-pointer">
+                Edit
+              </button>
+            </div>
           </div>
 
           <div ref={sliderRef} className="flex flex-col gap-3 items-start w-full">
@@ -600,18 +753,21 @@ export function QuestionFlow() {
   const backRow = canGoPrev && (
     <div className="flex items-center justify-between mb-8 w-full max-w-lg">
       <button
-        onClick={goPrev}
+        // Changing the start from the review goes back to the review; otherwise to the step before
+        onClick={askStart && editingStart && data.startDate ? () => setEditingStart(false) : goPrev}
         className="link-quiet text-[15px] text-soft hover:text-strong flex items-center gap-1.5 cursor-pointer"
       >
         <span aria-hidden="true">&larr;</span>
         <span>Back</span>
       </button>
       <p className="text-[14px] text-soft tabular-nums">
-        {currentStep.key === "review"
-          ? "Review your answers"
-          : currentStep.optional
-            ? "Optional extra"
-            : `Question ${questionNumber} of ${TOTAL_QUESTION_STEPS}`}
+        {askStart
+          ? `Question ${QUESTION_COUNT} of ${QUESTION_COUNT}`
+          : currentStep.key === "review"
+            ? "Review your answers"
+            : currentStep.optional
+              ? "Optional extra"
+              : `Question ${questionNumber} of ${QUESTION_COUNT}`}
       </p>
     </div>
   );
@@ -626,7 +782,7 @@ export function QuestionFlow() {
         </div>
         {/* Right: the visitor's own brief, filling in as they answer */}
         <div className="lg:col-span-7 min-w-0">
-          <BriefPanel data={data} currentKey={currentStep.key} />
+          <BriefPanel data={data} currentKey={currentStep.key} askingStart={askStart} />
         </div>
       </div>
     </section>

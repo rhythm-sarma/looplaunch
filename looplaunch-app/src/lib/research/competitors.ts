@@ -235,7 +235,7 @@ export function scoreCompetitor(
 ): { score?: number; factors: ScoreFactor[] } {
   const factors: ScoreFactor[] = [];
   if (similarity !== undefined) {
-    factors.push({ key: "product", label: "Similar product", points: Math.round(similarity * 0.5), max: 50, basis: "Gemini's reading of the search results about them" });
+    factors.push({ key: "product", label: "Similar product", points: Math.round(similarity * 0.5), max: 50, basis: "Loopy's reading of the search results about them" });
   }
   factors.push({
     key: "search_overlap",

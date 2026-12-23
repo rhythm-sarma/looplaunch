@@ -3,7 +3,8 @@
 import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
 import { AnimatePresence, LayoutGroup, motion, useDragControls, useMotionValue, useReducedMotion, useSpring, useTransform, useVelocity } from "motion/react";
 import { CalendarDays, Check, ChevronDown, CircleDashed, Clapperboard, Columns3, Film, List, Type, type LucideIcon } from "lucide-react";
-import { SCRIPT_FORMAT, SCRIPT_STATUSES, STATUS_LABEL, dayName, dayShort, scriptDayLabels, statusCounts, statusOf } from "@/lib/intelligence/plan";
+import { SCRIPT_FORMAT, SCRIPT_STATUSES, STATUS_LABEL, dayLabel, dayShort, scriptDayLabels, statusCounts, statusOf } from "@/lib/intelligence/plan";
+import { shortDate } from "@/lib/intelligence/start-date";
 import type { ScriptStatus, StrategyPlan, VideoScript } from "@/lib/intelligence/types";
 import { AnimatedHeight } from "@/components/ui/AnimatedHeight";
 import { RollWord } from "@/components/ui/RollWord";
@@ -48,7 +49,7 @@ interface ContentChecklistProps {
   onSetStatus: (scriptId: string, status: ScriptStatus) => void;
   /** Scrolls to the script's card below and lights it up */
   onOpenScript: (scriptId: string) => void;
-  /** Opens the day in the Strategy tab (0 = Monday) */
+  /** Opens the day in the Strategy tab (0 = the plan's first day) */
   onOpenDay: (day: number) => void;
 }
 
@@ -313,10 +314,14 @@ function Week({
               <button
                 type="button"
                 onClick={() => onOpenDay(i)}
-                title={`Open ${dayName(d.day)} in Strategy`}
+                title={`Open ${dayLabel(d)} in Strategy`}
                 className="group self-start text-left cursor-pointer rounded-[4px] outline-none focus-visible:ring-2 focus-visible:ring-ink"
               >
-                <span className="block text-[13px] font-semibold text-ink">{dayShort(d.day)}</span>
+                <span className="block text-[13px] font-semibold text-ink whitespace-nowrap">
+                  {dayShort(d.day)}
+                  {/* A plan with dates: "Tue 22 Dec" */}
+                  {d.date && <span className="font-medium text-soft tabular-nums"> {shortDate(d.date)}</span>}
+                </span>
                 <span className="block text-[12px] leading-snug text-muted group-hover:text-soft transition-colors line-clamp-2">{d.title}</span>
               </button>
               <div className="space-y-2 @4xl:mt-3">

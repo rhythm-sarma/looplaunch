@@ -18,6 +18,7 @@ import { buildSearchIntelView, validateSearchIntelView } from "@/lib/intelligenc
 import { isStrategyPending } from "@/lib/intelligence/pending";
 import { contentPreviewOf } from "@/lib/intelligence/content-preview";
 import { humanizeMessage } from "@/lib/intelligence/humanize";
+import { sheetsReady } from "@/lib/google-sheets";
 import type { StatusResponse } from "@/lib/intelligence/types";
 
 export async function GET(request: Request) {
@@ -65,6 +66,7 @@ export async function GET(request: Request) {
     contentPreview: signedIn && session.status === "ready" ? contentPreviewOf(session.marketIntelligence?.contentIntel) : undefined,
     locked: !signedIn && session.status === "ready",
     strategyPending: isStrategyPending(session.id),
+    googleSheets: sheetsReady(),
     // The real error stays in the server log and the database; the browser gets a plain sentence.
     error: session.error ? "The research stopped partway. Please start a new analysis, or try again in a few minutes." : undefined,
   };

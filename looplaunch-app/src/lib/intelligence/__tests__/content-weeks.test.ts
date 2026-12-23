@@ -163,11 +163,9 @@ describe("the weeks of an analysis", () => {
     assert.match(sheet, /<dataValidation type="list"[^>]*sqref="C3:C9"><formula1>"Done,To do"/);
     assert.match(await zip.file("xl/worksheets/sheet2.xml")!.async("string"), /sqref="B3:B3"><formula1>"To film,Editing,Ready to post,Posted"/);
     assert.match(await zip.file("docProps/core.xml")!.async("string"), /R&amp;D &lt;Co&gt; weekly plan/);
-    assert.equal(zip.file("xl/drawings/drawing1.xml"), null);
   });
   test("every day has its icon, and the drop-downs skip the week titles", async () => {
-    const png: [Uint8Array, Uint8Array] = [new Uint8Array([137, 80, 78, 71]), new Uint8Array([137, 80, 78, 72])];
-    const zip = await JSZip.loadAsync(await buildContentWorkbook(contentWeeks(twoWeeks, strategy), "Kuaster", new Date(), { write: png, review: png, film: png, message: png, store: png, post: png }));
+    const zip = await JSZip.loadAsync(await buildContentWorkbook(contentWeeks(twoWeeks, strategy), "Kuaster"));
     const sheet = await zip.file("xl/worksheets/sheet1.xml")!.async("string");
     // Week 1 is rows 2 to 10, an empty row, then week 2
     assert.match(sheet, /<mergeCells count="2"><mergeCell ref="A2:I2"\/><mergeCell ref="A12:I12"\/>/);
@@ -176,7 +174,9 @@ describe("the weeks of an analysis", () => {
     const rows = [...(await zip.file("xl/drawings/drawing1.xml")!.async("string")).matchAll(/<xdr:row>(\d+)<\/xdr:row>/g)].map((m) => Number(m[1]) + 1);
     assert.deepEqual(rows, [3, 4, 5, 6, 7, 8, 9, 10, 13, 14, 15, 16, 17, 18, 19]);
     assert.equal(zip.file("xl/drawings/drawing2.xml"), null);
-    assert.equal(zip.file(/xl\/media\//).length, 12);
+    const pictures = await Promise.all(zip.file(/xl\/media\/image\d+\.png$/).map((f) => f.async("uint8array")));
+    assert.equal(new Set(pictures.map((png) => Buffer.from(png).toString("base64"))).size, 12);
+    for (const png of pictures) assert.equal(Buffer.from(png.slice(0, 8)).toString("hex"), "89504e470d0a1a0a");
   });
   test("columns past Z", () => assert.deepEqual([0, 25, 26, 51, 52].map(columnName), ["A", "Z", "AA", "AZ", "BA"]));
 });

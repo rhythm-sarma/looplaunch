@@ -7,6 +7,9 @@ export function hasSupabaseAuthConfig(): boolean {
   return Boolean(process.env.NEXT_PUBLIC_SUPABASE_URL && process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY);
 }
 
+/** On the live site the login cookies only ever travel over https. (Local development has no https.) */
+export const authCookieOptions = { secure: process.env.NODE_ENV === "production" };
+
 export function supabaseAuthConfig(): { url: string; key: string } {
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
   const key = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;

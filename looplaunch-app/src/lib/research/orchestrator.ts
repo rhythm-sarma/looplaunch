@@ -235,7 +235,7 @@ export async function runResearch(
       candidates = identified;
     } else {
       candidates = heuristicCandidates(evidence);
-      limitations.push("Gemini was unavailable, so competitors were picked from how often they appear in search and have no match score.");
+      limitations.push("Loopy was unavailable, so competitors were picked from how often they appear in search and have no match score.");
     }
   }
 
@@ -344,7 +344,7 @@ export async function runResearch(
     const kinds = [...new Set(failedRuns.map((r) => (r.result.ok ? "" : failureNote(r.result.kind))))].join(", ");
     limitations.push(`${failedRuns.length} of ${runs.length} Google searches didn't work (${kinds}), so some results may be missing.`);
   }
-  if (articleResult && !articleResult.ok && articleResult.kind !== "not_configured") limitations.push("The Tavily web search failed, so fewer sources were checked.");
+  if (articleResult && !articleResult.ok && articleResult.kind !== "not_configured") limitations.push("The web search failed, so fewer sources were checked.");
   if (libraryRuns.some((r) => !r.ok)) limitations.push("Some Ad Library lookups failed.");
   if (runs.some((r) => r.result.ok)) {
     limitations.push(

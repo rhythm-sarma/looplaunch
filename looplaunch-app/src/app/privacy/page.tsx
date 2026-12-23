@@ -16,7 +16,7 @@ export default function PrivacyPage() {
   return (
     <LegalPage
       title="Privacy Policy"
-      updated="November 23, 2026"
+      updated="December 20, 2026"
       intro={
         <p>
           Loop Launch (&ldquo;we&rdquo;, &ldquo;us&rdquo;) runs looplaunch.co, an AI marketing strategist for businesses.
@@ -57,6 +57,11 @@ export default function PrivacyPage() {
             times and whether you declined them, only when we put together your agenda.
           </li>
           <li>
+            <strong>Google Sheets, only if you save a plan there.</strong> Google gives us permission to create a file in
+            your Google Drive, and to open only files we created. We use it once, to make the sheet with your plan, and
+            don&apos;t store it.
+          </li>
+          <li>
             <strong>Technical data.</strong> Cookies that keep you logged in, and server logs (such as IP address, browser
             type and the requests you make) that our hosting provider keeps for security and troubleshooting.
           </li>
@@ -72,6 +77,7 @@ export default function PrivacyPage() {
             If you connect Google Calendar, to send you each day&apos;s agenda by email or WhatsApp at the time you choose,
             and to show you a preview of it in Settings.
           </li>
+          <li>If you save a plan to Google Sheets, to create that sheet in your Google Drive.</li>
           <li>To send account emails, such as verification and password reset codes.</li>
           <li>If you joined the waitlist, to tell you when your access is ready.</li>
           <li>To keep the service secure and working, and to fix problems.</li>
@@ -84,8 +90,9 @@ export default function PrivacyPage() {
           <li><strong>Supabase:</strong> database and authentication.</li>
           <li><strong>Render:</strong> hosting.</li>
           <li>
-            <strong>Google:</strong> Google sign-in, Google Calendar (if you connect it), and the Gemini AI models that read
-            your website and answers to write your analysis and replies. Your calendar data is never sent to Gemini.
+            <strong>Google:</strong> Google sign-in, Google Calendar (if you connect it), Google Sheets (if you save a plan
+            there), and the Gemini AI models that read your website and answers to write your analysis and replies. Your
+            calendar data is never sent to Gemini.
           </li>
           <li><strong>Brevo:</strong> delivering our emails, including your daily plan emails and your daily agenda if you get it by email.</li>
           <li><strong>Meta (WhatsApp):</strong> delivering your daily agenda, only if you choose to get it on WhatsApp.</li>
@@ -106,6 +113,7 @@ export default function PrivacyPage() {
         </p>
         <ul>
           <li>We use your Google Calendar data only to put together and send you your daily agenda.</li>
+          <li>We use Google Drive only to create the sheet you asked for. We can&apos;t see your other files.</li>
           <li>
             We don&apos;t sell it, use it for advertising, or use it to train or improve AI models, ours or anyone else&apos;s.
             We share it only with the providers above that deliver your agenda.

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
-import { CAPTION_LIMIT, PROFILE_PARTS, VISIBLE_CHARS, captionText, cleanCaption, cleanHookOptions, cleanProfileScore } from "../instagram";
+import { CAPTION_LIMIT, HOOK_FORMULAS, HOOK_TYPES, PROFILE_PARTS, VISIBLE_CHARS, captionText, cleanCaption, cleanHookOptions, cleanProfileScore, hookType } from "../instagram";
 import { cleanScripts } from "../plan";
 
 describe("Captions follow Instagram's rules, whatever Loopy writes", () => {
@@ -42,6 +42,46 @@ describe("The hook lab", () => {
     const options = cleanHookOptions({ hooks: [{ formula: "Stop X. Do Y.", hook: "Stop buying hoodies that pill.", onScreenText: "Stop. Read the tag.", why: "Quality is the top question." }, { hook: "" }, ...Array(6).fill({ hook: "Another one." })] });
     assert.equal(options.length, 5);
     assert.equal(options[0].onScreenText, "Stop. Read the tag.");
+  });
+
+  test("every formula has one of the kinds", () => {
+    assert.equal(HOOK_FORMULAS.length, 26);
+    for (const f of HOOK_FORMULAS) assert.ok(HOOK_TYPES.includes(f.type), f.name);
+    for (const t of HOOK_TYPES) assert.ok(HOOK_FORMULAS.some((f) => f.type === t), `${t} is used`);
+  });
+
+  test("the kind Loopy gives is kept when it's a real one, whatever its case or spacing", () => {
+    const [a, b, c] = cleanHookOptions({
+      hooks: [
+        { type: "question", formula: "", hook: "Is cotton really better?" },
+        { type: " Bold  Claim ", formula: "", hook: "You don't need a gym." },
+        { type: "Hot take", formula: "", hook: "Nobody wears these." },
+      ],
+    });
+    assert.equal(a.type, "Question");
+    assert.equal(b.type, "Bold claim");
+    assert.equal(c.type, undefined, "not one of the kinds, and no formula to go by");
+    assert.ok(!("type" in c), "no empty key saved");
+  });
+
+  test("no kind, or a made-up one: the formula it names says which", () => {
+    const [a, b] = cleanHookOptions({
+      hooks: [
+        { formula: "Stop {buying cheap}. Do {this} instead.", hook: "Stop buying hoodies that pill." },
+        { type: "Spicy", formula: "{A} versus {B}. I tried both and it wasn't close.", hook: "Fleece versus French terry." },
+      ],
+    });
+    assert.equal(a.type, "Bold claim");
+    assert.equal(b.type, "Contrast");
+  });
+
+  test("options saved before kinds: read off the formula, or none", () => {
+    assert.equal(hookType({ formula: "{N}% of {group} {surprising fact}." }), "Number");
+    assert.equal(hookType({ formula: '"{Question exactly as buyers ask it}": I get this every week.' }), "Question");
+    assert.equal(hookType({ formula: "Nobody tells you that pilling starts in the wash." }), undefined, "blanks filled in: can't tell");
+    assert.equal(hookType({ formula: "The opening before" }), undefined, "the one a swap put back");
+    assert.equal(hookType({}), undefined);
+    assert.equal(hookType({ type: 7, formula: null }), undefined);
   });
 });
 

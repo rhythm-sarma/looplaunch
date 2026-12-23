@@ -8,7 +8,7 @@
  * - `google_ads_transparency_center`: an advertiser's ads in Google's Ads Transparency
  *   Center (`text` = domain, `region` = numeric country code).
  * - Content tools (src/lib/research/content.ts): `google_trends` (interest over time, and
- *   related searches), `youtube`, `google_news` and `google_autocomplete`.
+ *   related searches), `google_news` and `google_autocomplete`.
  * Free endpoints: Locations API (city → canonical location) and Account API (quota).
  *
  * Every call returns either data or a typed failure, so "the search failed" is never
@@ -112,24 +112,6 @@ export interface TrendsRelated {
   rising: RelatedSearch[];
 }
 
-export interface YouTubeVideo {
-  title: string;
-  link: string;
-  videoId?: string;
-  channel?: string;
-  views?: number;
-  /** "16:06"; Shorts don't say */
-  length?: string;
-  /** "1mo ago" */
-  published?: string;
-  thumbnail?: string;
-  isShort: boolean;
-}
-
-export interface YouTubeData {
-  videos: YouTubeVideo[];
-}
-
 export interface NewsItem {
   title: string;
   link: string;
@@ -167,7 +149,6 @@ export interface SerpApiClient {
   trends(query: string, market: SearchMarket, range: TrendsRange, ctx: SerpCallContext): Promise<ProviderResult<TrendsSeries>>;
   /** Google Trends "related searches" over the last 3 months */
   trendsRelated(query: string, market: SearchMarket, ctx: SerpCallContext): Promise<ProviderResult<TrendsRelated>>;
-  youtube(query: string, market: SearchMarket, ctx: SerpCallContext): Promise<ProviderResult<YouTubeData>>;
   news(query: string, market: SearchMarket, ctx: SerpCallContext): Promise<ProviderResult<NewsData>>;
   autocomplete(query: string, market: SearchMarket, ctx: SerpCallContext): Promise<ProviderResult<AutocompleteData>>;
   /** Free Locations API: "Austin, Texas" → "Austin,Texas,United States". */
@@ -365,38 +346,6 @@ export function parseTrendsRelated(data: Json): TrendsRelated {
   return { top: list(related.top), rising: list(related.rising) };
 }
 
-export function parseYouTube(data: Json): YouTubeData {
-  const shorts: YouTubeVideo[] = arr(data.shorts_results)
-    .flatMap((block) => arr(block.shorts))
-    .map((v) => {
-      const videoId = str(v.video_id) || undefined;
-      return {
-        title: str(v.title),
-        link: httpUrl(v.link) ?? "",
-        videoId,
-        views: num(v.views),
-        // A Short's `frame0.jpg` is its first frame, often black; its regular thumbnail is the picked one.
-        thumbnail: videoId && /^[\w-]{6,20}$/.test(videoId) ? `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg` : httpUrl(v.thumbnail),
-        isShort: true,
-      };
-    });
-  const videos: YouTubeVideo[] = arr(data.video_results).map((v) => {
-    const thumb = v.thumbnail;
-    return {
-      title: str(v.title),
-      link: httpUrl(v.link) ?? "",
-      videoId: str(v.video_id) || undefined,
-      channel: str((v.channel as Json | undefined)?.name) || undefined,
-      views: num(v.views),
-      length: str(v.length) || undefined,
-      published: str(v.published_date) || undefined,
-      thumbnail: httpUrl(typeof thumb === "object" && thumb ? (thumb as Json).static : thumb),
-      isShort: /\/shorts\//.test(str(v.link)),
-    };
-  });
-  return { videos: [...shorts, ...videos].filter((v) => v.title && v.link) };
-}
-
 export function parseNews(data: Json): NewsData {
   // A result is either a story, or a group of stories under one heading.
   const flat = arr(data.news_results).flatMap((n) => (arr(n.stories).length ? arr(n.stories) : [n]));
@@ -421,7 +370,7 @@ export function parseAutocomplete(data: Json): AutocompleteData {
 }
 
 /** How long each kind of content result is reused: news goes stale fastest. */
-const CONTENT_TTL_HOURS = { news: 12, trends: 24, youtube: 72, autocomplete: 24 * 7 } as const;
+const CONTENT_TTL_HOURS = { news: 12, trends: 24, autocomplete: 24 * 7 } as const;
 
 // ──────────────────────────────────────────────
 // Client
@@ -565,19 +514,6 @@ export function createSerpApiClient({ apiKey, cache, config, fetchImpl = fetch, 
         ctx,
         `${query} (related searches)`,
         CONTENT_TTL_HOURS.trends
-      );
-    },
-
-    youtube(query, market, ctx) {
-      return request(
-        "youtube",
-        { engine: "youtube", search_query: query, gl: market.gl, hl: "en" },
-        // parser 2: Shorts use their regular thumbnail, not the first frame
-        { q: canonicalQuery(query), gl: market.gl, parser: 2 },
-        (data) => parseYouTube(data),
-        ctx,
-        query,
-        CONTENT_TTL_HOURS.youtube
       );
     },
 

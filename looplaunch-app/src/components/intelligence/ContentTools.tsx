@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
-import { Copy, ExternalLink, Lightbulb, Minus, Play, RotateCcw, Sparkles, TrendingDown, TrendingUp, X } from "lucide-react";
+import { Copy, ExternalLink, Lightbulb, Minus, RotateCcw, Sparkles, TrendingDown, TrendingUp, X } from "lucide-react";
 import LatticeLoader from "@/components/reactbits/LatticeLoader";
 import { MiniTick } from "@/components/ui/MiniTick";
 import { hourName, inBestWindow } from "@/lib/intelligence/content-preview";
@@ -13,8 +13,7 @@ import type { Origin } from "./workspace/ToolCards";
 
 /**
  * The content tools for one analysis, in one window with a tab per tool: best time to post
- * (Google Trends), videos to learn from (YouTube), news to post about (Google News + Loopy) and
- * words people search (Trends related searches + autocomplete). Opened from the Content tab's
+ * (Google Trends), news to post about (Google News + Loopy) and words people search (Trends related searches + autocomplete). Opened from the Content tab's
  * cards or the ☰ menu; it grows out of whatever opened it, in that tool's colour. Older analyses
  * collect the data the first time this opens (src/app/api/intelligence/content).
  */
@@ -23,8 +22,6 @@ const EASE_OUT = [0.22, 1, 0.36, 1] as const;
 const SLIDE = { type: "spring", stiffness: 500, damping: 40 } as const;
 /** Bars that aren't the best ones */
 const REST = "var(--c-line-hover)";
-
-const compact = (n: number) => new Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 1 }).format(n);
 
 function zoneLabel(timeZone: string): string {
   if (timeZone === "Asia/Kolkata") return "India time";
@@ -217,60 +214,6 @@ function BestTime({ data }: { data: ContentIntel }) {
   );
 }
 
-// ─── Reference videos ───
-
-function Videos({ data, onAsk, company }: { data: ContentIntel; onAsk: (prompt: string) => void; company: string }) {
-  if (!data.videos.length) return <Empty>YouTube didn&apos;t return videos for &ldquo;{data.term}&rdquo; this time.</Empty>;
-  return (
-    <div className="space-y-4">
-      <p className="text-[15px] leading-relaxed text-soft text-pretty">
-        Videos about {data.term} that people are watching on YouTube right now. Look at the first 3 seconds and the title: that&apos;s what earned the views.
-      </p>
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-        {data.videos.map((v, i) => (
-          <Rise key={v.link} i={i} className="rounded-[10px] bg-raised overflow-hidden flex flex-col">
-            <a href={v.link} target="_blank" rel="noopener noreferrer" className="group block relative aspect-video bg-red-tint overflow-hidden">
-              {v.thumbnail && (
-                // eslint-disable-next-line @next/next/no-img-element
-                <img src={v.thumbnail} alt="" width={480} height={360} loading="lazy" className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-[1.03]" />
-              )}
-              <span className="absolute inset-0 flex items-center justify-center">
-                <span className="w-11 h-11 rounded-full bg-black/60 flex items-center justify-center transition-transform duration-200 group-hover:scale-110">
-                  <Play className="w-5 h-5 text-white fill-white ml-0.5" aria-hidden="true" />
-                </span>
-              </span>
-              {v.length && <span className="absolute right-2 bottom-2 rounded-md bg-black/75 px-1.5 py-0.5 text-[12px] font-medium text-white tabular-nums">{v.length}</span>}
-            </a>
-            <div className="p-3.5 flex flex-col gap-2 flex-1">
-              <a href={v.link} target="_blank" rel="noopener noreferrer" className="text-[15px] font-medium leading-snug text-ink hover:underline line-clamp-2">
-                {v.title}
-              </a>
-              <p className="text-[13px] text-muted">
-                {[v.channel, v.views !== undefined ? `${compact(v.views)} views` : "", v.published].filter(Boolean).join(" · ")}
-              </p>
-              <div className="mt-auto pt-1">
-                <button
-                  type="button"
-                  className={SMALL_BUTTON}
-                  onClick={() =>
-                    onAsk(
-                      `Write a reel script for ${company} inspired by this video that's getting views on YouTube: "${v.title}". Keep what makes it work (the hook, the pace), but make it about what we sell.`
-                    )
-                  }
-                >
-                  <Sparkles className="w-4 h-4" style={{ color: MARK.red }} aria-hidden="true" />
-                  Make one like this
-                </button>
-              </div>
-            </div>
-          </Rise>
-        ))}
-      </div>
-      <p className="text-[13px] text-muted">From a YouTube search for &ldquo;{data.term}&rdquo;, {dateLabel(data.collectedAt)}.</p>
-    </div>
-  );
-}
-
 // ─── News hooks ───
 
 function News({ data, writing, onAsk, company, copied, onCopy }: { data: ContentIntel; writing: boolean; onAsk: (prompt: string) => void; company: string; copied: string | null; onCopy: (id: string, text: string) => void }) {
@@ -441,7 +384,7 @@ function StillWriting({ children }: { children: string }) {
   return (
     <div className="text-soft">
       <LatticeLoader label={children} pattern="orbit" fontSize={13} />
-      <p className="mt-1 text-[13px] text-muted">Google&apos;s AI is busy, so this can take a few minutes. They&apos;ll appear here.</p>
+      <p className="mt-1 text-[13px] text-muted">Loopy is busy, so this can take a few minutes. They&apos;ll appear here.</p>
     </div>
   );
 }
@@ -467,19 +410,6 @@ function Skeleton({ tool }: { tool: ContentTool }) {
             ))}
           </div>
         </>
-      )}
-      {tool === "videos" && (
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          {Array.from({ length: 4 }, (_, i) => (
-            <div key={i} className="rounded-[10px] bg-raised overflow-hidden">
-              <div className="aspect-video motion-safe:animate-pulse" style={tint} />
-              <div className="p-3.5 space-y-2">
-                <div className={`${block} h-4 w-11/12`} style={{ background: "var(--c-line)" }} />
-                <div className={`${block} h-3 w-1/2`} style={{ background: "var(--c-line)" }} />
-              </div>
-            </div>
-          ))}
-        </div>
       )}
       {tool === "news" && (
         <div className="space-y-3">
@@ -682,14 +612,13 @@ export function ContentTools({ tool, onToolChange, onClose, sessionId, companyNa
                       transition={{ duration: 0.26, ease: EASE_OUT }}
                     >
                       {shown === "time" && <BestTime data={load.data} />}
-                      {shown === "videos" && <Videos data={load.data} onAsk={ask} company={companyName} />}
                       {shown === "news" && <News data={load.data} writing={load.writing} onAsk={ask} company={companyName} copied={copied} onCopy={copy} />}
                       {shown === "keywords" && <Keywords data={load.data} writing={load.writing} copied={copied} onCopy={copy} />}
                     </motion.div>
                   ) : (
                     <motion.div key="skeleton" exit={{ opacity: 0 }} transition={{ duration: 0.35 }}>
                       <div className="mb-5 text-soft">
-                        <LatticeLoader label="Searching Google, YouTube and the news" pattern="orbit" fontSize={15} />
+                        <LatticeLoader label="Searching Google and the news" pattern="orbit" fontSize={15} />
                         <p className="mt-1 text-[14px] text-muted">This takes about 15 seconds, once. After that it opens instantly.</p>
                       </div>
                       <Skeleton tool={shown} />

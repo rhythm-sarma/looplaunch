@@ -1,5 +1,5 @@
 /**
- * The short-lived cookie that carries a Google Calendar connection from /api/calendar/connect to
+ * The short-lived cookie that carries a Google sign-in (the calendar's, or a Google Sheet's) to
  * /oauth/callback: the random state (so nobody can trick a browser into finishing someone else's
  * sign-in), the PKCE verifier, and who started it.
  */
@@ -12,6 +12,8 @@ export interface OAuthCookie {
   state: string;
   verifier: string;
   userId: string;
+  /** Set when it's for a Google Sheet: the analysis, and the strategy in it to put in the sheet */
+  sheet?: { sessionId: string; strategyId: string };
 }
 
 export function encodeOAuthCookie(value: OAuthCookie): string {
@@ -23,7 +25,8 @@ export function decodeOAuthCookie(raw: string | undefined): OAuthCookie | null {
   try {
     const value = JSON.parse(Buffer.from(raw, "base64url").toString("utf8")) as Partial<OAuthCookie>;
     if (typeof value.state === "string" && typeof value.verifier === "string" && typeof value.userId === "string") {
-      return { state: value.state, verifier: value.verifier, userId: value.userId };
+      const { state, verifier, userId, sheet } = value;
+      return typeof sheet?.sessionId === "string" && typeof sheet.strategyId === "string" ? { state, verifier, userId, sheet } : { state, verifier, userId };
     }
   } catch {
     // Not ours, or damaged.

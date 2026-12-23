@@ -20,7 +20,7 @@ export interface OnboardingInput {
   stage: string;
   /** Q5: Core offer / product description */
   coreOffer: string;
-  /** Q6: Who buys from you (up to 2) */
+  /** Q6: Who buys from you (all that apply; up to 2 before 2026-12-23) */
   audience: string[];
   /** Q7: Where do you sell (all that apply) */
   salesChannels: string[];
@@ -35,6 +35,11 @@ export interface OnboardingInput {
    * on the analysis; the text is read once by the business profile (see gather/route.ts).
    */
   pitchDeck?: PitchDeckInfo;
+  /**
+   * The day the founder's 7 days start (YYYY-MM-DD, their own date), from "When do you want to
+   * start?". Unset for analyses from before 2026-12-22: those stay Monday-first (start-date.ts).
+   */
+  startDate?: string;
 }
 
 /** An uploaded pitch deck, as /api/intelligence/deck reads it. */
@@ -339,7 +344,7 @@ export interface MarketIntelligence {
   research?: ResearchRunInfo;
   /** True when the AI market analysis failed (fields above are empty, not invented) */
   analysisUnavailable?: boolean;
-  /** The ☰ menu's content tools: best time to post, reference videos, news hooks, caption keywords */
+  /** The ☰ menu's content tools: best time to post, news hooks, caption keywords */
   contentIntel?: ContentIntel;
 }
 
@@ -347,18 +352,7 @@ export interface MarketIntelligence {
 // Content tools (src/lib/research/content.ts)
 // ──────────────────────────────────────────────
 
-export type ContentTool = "time" | "videos" | "news" | "keywords";
-
-export interface ContentVideo {
-  title: string;
-  link: string;
-  channel?: string;
-  views?: number;
-  length?: string;
-  published?: string;
-  thumbnail?: string;
-  isShort: boolean;
-}
+export type ContentTool = "time" | "news" | "keywords";
 
 export interface ContentNewsItem {
   title: string;
@@ -397,7 +391,7 @@ export interface ContentIntel {
   timeZone: string;
   collectedAt: string;
   bestTime?: ContentBestTime;
-  videos: ContentVideo[];
+  // Analyses made before 2026-12-22 also saved YouTube `videos` here; the reference videos were removed and nothing reads them.
   news: ContentNewsItem[];
   keywords: ContentKeyword[];
   hashtags: string[];
@@ -417,7 +411,6 @@ export interface ContentPreview {
     months: Array<{ label: string; value: number }>;
     peakMonths: string[];
   };
-  videos: { count: number; thumbnails: string[] };
   /** The first story */
   news?: { title: string; source?: string; count: number };
   keywords: { count: number; top: string[] };
@@ -530,15 +523,15 @@ export type PipelineStatus =
   | "ready"
   | "error";
 
-/** The tabs of an analysis. */
-export type AnalysisSection = "strategy" | "content" | "mindmap" | "research";
+/** The tabs of an analysis. "post" is "More for your posts": the content tools and the Instagram score (since 2026-12-23). */
+export type AnalysisSection = "strategy" | "content" | "mindmap" | "post" | "research";
 
-/** The two tabs where people can ask Loopy questions (since 2026-12-19; Research and the mind map only show things). */
+/** The two tabs where people can ask Loopy questions (since 2026-12-19; the other tabs only show things). */
 export type AskSection = Extract<AnalysisSection, "strategy" | "content">;
 
 /** One day of a plan, laid out for the Strategy tab. */
 export interface PlanDay {
-  /** "MON" … "SUN" */
+  /** "MON" … "SUN", in the order the week runs (from the start date's weekday when there is one) */
   day: string;
   /** The day's line from the strategy's "7 DAYS" section, word for word (the daily emails send the same line) */
   task: string;
@@ -550,6 +543,8 @@ export interface PlanDay {
   steps: string[];
   /** Why the day matters for this business */
   why?: string;
+  /** Its real date (YYYY-MM-DD), added when the plan is read for a strategy with a start date; never saved */
+  date?: string;
 }
 
 /** A strategy laid out for the Strategy and Mind map tabs (src/lib/intelligence/plan.ts). */
@@ -584,6 +579,8 @@ export interface ScriptCaption {
 
 /** Another way to open a script, from the hook lab. */
 export interface HookOption {
+  /** Its kind, one of HOOK_TYPES in instagram.ts ("Question", "Bold claim"…). Missing on options saved before 23 Dec 2026. */
+  type?: string;
   /** The hook formula it follows, e.g. "Stop doing X. Do Y instead." */
   formula: string;
   /** The first words said */
@@ -615,6 +612,18 @@ export interface ProfileScore {
   fixes: string[];
   rewrites: { nameField?: string; bio?: string; highlights?: string[]; pinned?: string[] };
   scoredAt: string;
+  /** Whose profile it is, shown at the top of the score (scores from before 22 Dec 2026 don't have it) */
+  profile?: ScoredProfile;
+}
+
+/** The profile a score is for: read from Instagram, or the handle Loopy read off the screenshot or text. */
+export interface ScoredProfile {
+  /** Without the @; missing when none could be read */
+  username?: string;
+  fullName?: string;
+  /** A small data: URL (Instagram's own picture links expire) */
+  picture?: string;
+  from: "instagram" | "screenshot" | "text";
 }
 
 /** Where a script is on the Content tab's checklist: to film, editing, ready to post, posted. */
@@ -634,7 +643,7 @@ export interface VideoScript {
   film: string;
   onScreenText: string;
   cta: string;
-  /** The plan day it belongs to (1 = Monday), when it belongs to one */
+  /** The plan day it belongs to (1 = the plan's first day), when it belongs to one */
   day?: number;
   /** The caption to post it with */
   caption?: ScriptCaption;
@@ -663,10 +672,39 @@ export interface ChatMessage {
   scripts?: VideoScript[];
   /** On an answer that holds another week (content-weeks.ts): which one (2 comes after the plan's own), of which strategy, and its days when it has the plan */
   week?: { n: number; strategyId: string; days?: PlanDay[] };
-  /** On a strategy answer: the days ticked off (0 = Monday) */
+  /** On a strategy answer: the days ticked off (0 = the plan's first day, Monday for older plans) */
   doneDays?: number[];
+  /** On a strategy answer: the date its day 1 falls on (YYYY-MM-DD), when the founder chose when to start */
+  startDate?: string;
   /** On a strategy answer: the founder's Instagram profile, scored */
   profileScore?: ProfileScore;
+  /** On a Content answer to "Change Tuesday's script": the new scripts offered, and the one put into the plan (script-change.ts) */
+  scriptChange?: ScriptChange;
+}
+
+/** One new script offered for a day, with that day's entry in "Your 7 days" rewritten to match it. */
+export interface ScriptOption {
+  /** The script, keeping the id and day of the one it replaces */
+  script: VideoScript;
+  /** The day's new entry; none when the week has no days of its own to change */
+  day?: Pick<PlanDay, "title" | "task" | "steps" | "why">;
+}
+
+/** "Change Tuesday's script": which script it replaces, the options written so far, and the one approved. */
+export interface ScriptChange {
+  strategyId: string;
+  /** The answer that holds the script: the strategy for week 1, a later week's answer after that */
+  holderId: string;
+  scriptId: string;
+  /** 1 = the plan's own week */
+  week: number;
+  /** The script's day (1 = its week's first day) */
+  day: number;
+  /** "Tuesday 22 Dec", the day as the page names it */
+  dayLabel: string;
+  options: ScriptOption[];
+  /** The option put into the plan (0 = the first), once approved */
+  approved?: number;
 }
 
 export interface IntelligenceSession {
@@ -763,6 +801,8 @@ export interface StatusResponse {
   locked?: boolean;
   /** The first strategy is being written right now */
   strategyPending?: boolean;
+  /** The Download menu can make a Google Sheet (lib/google-sheets.ts); without it that choice says "Coming soon" */
+  googleSheets?: boolean;
   error?: string;
 }
 

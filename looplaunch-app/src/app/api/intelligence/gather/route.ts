@@ -18,6 +18,7 @@ import { NextResponse } from "next/server";
 import { rejectIfNoAccess } from "@/lib/auth/team-guard";
 import type { CrawlResult, GatherResponse, MarketIntelligence, OnboardingInput, PipelineStatus, PitchDeckUpload } from "@/lib/intelligence/types";
 import { cleanDeckText } from "@/lib/deck/extract";
+import { cleanStartDate } from "@/lib/intelligence/start-date";
 import { createSession, updateSession, updateStatus } from "@/lib/intelligence/store";
 import { crawlWebsite, crawlResultToText } from "@/lib/crawler/website-crawler";
 import { buildBusinessProfile } from "@/lib/ai/business-profiler";
@@ -27,30 +28,37 @@ import { marketFromStored } from "@/lib/research/market";
 import { buildResearchBrief } from "@/lib/ai/research-brief";
 import { analyzeMarket, answerBuyerQuestions, generateDiagnosis } from "@/lib/ai/gemini";
 import { rejectIfTooMany } from "@/lib/security/rate-limit";
+import { readJson } from "@/lib/security/request-body";
 import { getSignedInClaims } from "@/lib/auth/supabase-server";
 
 // ──────────────────────────────────────────────
 // Validation (9-question format)
 // ──────────────────────────────────────────────
 
-function validateInput(body: unknown): OnboardingInput | null {
-  if (!body || typeof body !== "object") return null;
-  const data = body as Record<string, unknown>;
+/** The answers go into AI prompts, so each has a limit. The longest real one so far is under 500 characters. */
+const MAX_ANSWER_CHARS = 2000;
+const MAX_CHOICES = 20;
 
+const answer = (value: unknown) => (typeof value === "string" ? value.slice(0, MAX_ANSWER_CHARS) : "");
+const choices = (value: unknown) => (Array.isArray(value) ? value.slice(0, MAX_CHOICES).map(answer).filter(Boolean) : []);
+
+function validateInput(data: Record<string, unknown>): OnboardingInput | null {
   // Website is the only strictly required field
-  if (!data.website || typeof data.website !== "string") return null;
+  if (!data.website || typeof data.website !== "string" || data.website.length > MAX_ANSWER_CHARS) return null;
 
   return {
-    website: data.website as string,
-    role: (data.role as string) || "",
-    industry: (data.industry as string) || "",
-    stage: (data.stage as string) || "",
-    coreOffer: (data.coreOffer as string) || "",
-    audience: Array.isArray(data.audience) ? (data.audience as string[]) : [],
-    salesChannels: Array.isArray(data.salesChannels) ? (data.salesChannels as string[]) : [],
-    biggestHeadache: (data.biggestHeadache as string) || "",
-    thirtyDayGoal: (data.thirtyDayGoal as string) || "",
-    companyName: (data.companyName as string) || undefined,
+    website: data.website,
+    role: answer(data.role),
+    industry: answer(data.industry),
+    stage: answer(data.stage),
+    coreOffer: answer(data.coreOffer),
+    audience: choices(data.audience),
+    salesChannels: choices(data.salesChannels),
+    biggestHeadache: answer(data.biggestHeadache),
+    thirtyDayGoal: answer(data.thirtyDayGoal),
+    companyName: answer(data.companyName) || undefined,
+    // "When do you want to start?" (the New analysis page): the founder's own date, or nothing
+    startDate: cleanStartDate(data.startDate),
   };
 }
 
@@ -58,8 +66,8 @@ function validateInput(body: unknown): OnboardingInput | null {
  * The optional pitch deck sent with the answers (read by /api/intelligence/deck). Only its name
  * and size go on the analysis; the text is read once, by the business profile, and not stored.
  */
-function readPitchDeck(body: unknown): PitchDeckUpload | null {
-  const deck = (body as { pitchDeck?: unknown })?.pitchDeck as Partial<PitchDeckUpload> | null | undefined;
+function readPitchDeck(body: Record<string, unknown>): PitchDeckUpload | null {
+  const deck = body.pitchDeck as Partial<PitchDeckUpload> | null | undefined;
   if (!deck || typeof deck !== "object" || typeof deck.text !== "string" || !deck.text.trim()) return null;
   return {
     fileName: String(deck.fileName || "Pitch deck").slice(0, 120),
@@ -214,7 +222,7 @@ export async function POST(request: Request) {
   if (limited) return limited;
 
   try {
-    const body = await request.json();
+    const body = await readJson(request);
     const input = validateInput(body);
 
     if (!input) {

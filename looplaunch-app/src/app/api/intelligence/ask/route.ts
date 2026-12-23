@@ -25,7 +25,9 @@ import { researchQuestion } from "@/lib/research/tavily";
 import { analyzeUserQuery } from "@/lib/ai/query-classifier";
 import { contentWeeks, isNextWeekRequest, weekAnswer, weekPlanAnswer, weekToWrite } from "@/lib/intelligence/content-weeks";
 import { humanizeMessage, stripDashes } from "@/lib/intelligence/humanize";
-import { cleanScripts, cleanWeekDays, historyFor, isBuiltInPrompt, sectionContextFor, strategyAnswers } from "@/lib/intelligence/plan";
+import { cleanScripts, cleanWeekDays, historyFor, isBuiltInPrompt, sectionContextFor, strategyAnswers, withDates } from "@/lib/intelligence/plan";
+import { isYmd, weekdayOf, weekSpan } from "@/lib/intelligence/start-date";
+import { alignWeek } from "@/lib/plan-email/plan";
 import { isSmallTalk, smallTalkReply } from "@/lib/intelligence/small-talk";
 import { AI_BUSY, settleWithin } from "@/lib/intelligence/still-writing";
 import { CONTENT_REDIRECT, contentRedirectReply, isContentPointer, isContentQuestion, isScriptSetRequest } from "@/lib/intelligence/strategy-chat";
@@ -40,10 +42,14 @@ import type {
 } from "@/lib/intelligence/types";
 
 import { rejectIfTooMany } from "@/lib/security/rate-limit";
+import { readJson } from "@/lib/security/request-body";
 
 /** One next week per strategy at a time: a second request (a slow first one, two open tabs) joins it, so it's never written or paid for twice. */
 const state = globalThis as unknown as { __weekRuns?: Map<string, Promise<boolean>> };
 const weekRuns = (state.__weekRuns ??= new Map());
+
+/** Room for a long question with a whole script pasted in. Everything asked goes into an AI prompt. */
+const MAX_QUESTION_CHARS = 8000;
 
 export async function POST(request: Request) {
   const denied = await rejectIfNoAccess();
@@ -53,12 +59,18 @@ export async function POST(request: Request) {
   if (limited) return limited;
 
   try {
-    const body = (await request.json()) as Partial<StrategicQuestion> & { planId?: string; waiting?: boolean };
+    const body = (await readJson(request)) as Partial<StrategicQuestion> & { planId?: string; waiting?: boolean };
 
     // Validate input
-    if (!body.sessionId || !body.question) {
+    if (!body.sessionId || !body.question || typeof body.sessionId !== "string" || typeof body.question !== "string") {
       return NextResponse.json(
         { error: "Missing sessionId or question" },
+        { status: 400 }
+      );
+    }
+    if (body.question.length > MAX_QUESTION_CHARS) {
+      return NextResponse.json(
+        { error: `That's too long for one question. Please keep it under ${MAX_QUESTION_CHARS.toLocaleString("en-IN")} characters.` },
         { status: 400 }
       );
     }
@@ -69,14 +81,7 @@ export async function POST(request: Request) {
     console.log(`\n[PIPELINE] Strategic question received (Session: ${sessionId})`);
     console.log(`[PIPELINE] Question: "${question}"`);
 
-    // Get session (or fallback test session if testing directly)
-    let session = await getSession(sessionId);
-
-    if (!session && (sessionId === "test" || sessionId.startsWith("test_"))) {
-      console.log(`[PIPELINE] Using demo test session context for sessionId: "${sessionId}"`);
-      session = await getSession("test"); // Trigger createTestSession
-    }
-
+    const session = await getSession(sessionId);
     if (!session) {
       return NextResponse.json(
         { error: "Session not found or expired" },
@@ -286,11 +291,19 @@ async function answerAndSave(
     );
   }
 
+  // The strategy for a founder who chose when to start: its week runs from that day (Loopy is told
+  // the order; alignWeek only moves the day names along if it wrote Monday first anyway), and the
+  // answer keeps the date, so every tab, download and email can show each day's date.
+  const chosen = session.onboardingInput?.startDate;
+  const startDate = !section && isBuiltInPrompt(question) && isYmd(chosen) ? chosen : undefined;
+  if (startDate) answer = { ...answer, answer: alignWeek(answer.answer, weekdayOf(startDate)) };
+
   // ─── STEP 5: Add the question and its answer to the saved conversation ───
   const assistantMessage: ChatMessage = {
     id: `msg_a_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
     role: "assistant",
     content: answer.answer,
+    ...(startDate ? { startDate } : {}),
     timestamp: new Date().toISOString(),
     evidence: answer.evidence,
     sources: answer.sources,
@@ -336,6 +349,8 @@ async function writeNextWeek(
 
   let days: PlanDay[] = planned;
   let scripts: VideoScript[] = [];
+  // A founder who chose when to start: week n runs on from that day, 7 days at a time
+  const { startDate } = strategy;
   try {
     const before = planned.length ? planned : weeks.flatMap((w) => w.days);
     const raw = await writeVideoScripts({
@@ -343,9 +358,14 @@ async function writeNextWeek(
       market: session.marketIntelligence?.research?.market,
       strategy: stripDashes(strategy.content),
       days: before.map((d) => ({ day: d.day, title: d.title, task: d.task })),
-      next: { week: n, planWeek: planned.length === 0, have: weeks.flatMap((w) => w.scripts).map((s) => ({ title: s.title, hook: s.hook })) },
+      next: {
+        week: n,
+        planWeek: planned.length === 0,
+        have: weeks.flatMap((w) => w.scripts).map((s) => ({ title: s.title, hook: s.hook })),
+        ...(isYmd(startDate) ? { span: weekSpan(startDate, n) } : {}),
+      },
     });
-    if (!planned.length) days = cleanWeekDays(raw);
+    if (!planned.length) days = cleanWeekDays(raw, startDate);
     scripts = cleanScripts(raw, days.length || 7);
   } catch (error) {
     console.warn(`[API] Couldn't write week ${n} for ${sessionId}:`, error instanceof Error ? error.message : String(error));
@@ -355,9 +375,11 @@ async function writeNextWeek(
 
   const now = new Date().toISOString();
   const newPlan = days.length > 0 && !planned.length;
+  // The answers name each day with its date when the plan has them ("Tuesday 29 Dec"); the saved days don't keep the dates
+  const shownDays = withDates(days.length ? days : weeks[0].days, startDate, n);
   const parts: Record<AskSection, Pick<ChatMessage, "content" | "scripts" | "week"> | null> = {
-    strategy: newPlan ? { content: weekPlanAnswer(days, n, scripts.length), week: { n, strategyId: strategy.id, days } } : null,
-    content: scripts.length ? { content: weekAnswer(scripts, n, days.length ? days : weeks[0].days, newPlan), scripts, week: { n, strategyId: strategy.id } } : null,
+    strategy: newPlan ? { content: weekPlanAnswer(shownDays, n, scripts.length), week: { n, strategyId: strategy.id, days } } : null,
+    content: scripts.length ? { content: weekAnswer(scripts, n, shownDays, newPlan), scripts, week: { n, strategyId: strategy.id } } : null,
   };
   const id = () => `${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
   const added: ChatMessage[] = [];

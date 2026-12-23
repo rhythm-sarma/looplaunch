@@ -10,7 +10,19 @@ import { getSession, preloadSessions } from "@/lib/intelligence/store";
 import { displayDomain } from "@/lib/intelligence/summary";
 import { getSiteUrl } from "@/lib/seo";
 import { writeGuides } from "./guides";
-import { DEFAULT_PLAN_HOUR, latestPlan, planEmailHtml, planEmailSubject, planEmailText, type PlanEmailData, type PlanEmailStatus } from "./plan";
+import {
+  DEFAULT_PLAN_HOUR,
+  emailStart,
+  latestPlan,
+  planEmailHtml,
+  planEmailSubject,
+  planEmailText,
+  planStepDates,
+  stepDue,
+  type PlanEmailData,
+  type PlanEmailStatus,
+  type PlanMessage,
+} from "./plan";
 import {
   claimPlanSends,
   deletePlanEmail,
@@ -41,12 +53,13 @@ export async function getPlanEmail(userId: string): Promise<PlanEmailData> {
 }
 
 /** Send one step of someone's plan to them, with its guide when there is one. */
-async function sendStep(plan: Pick<StoredPlanEmail, "sessionId" | "company" | "steps" | "guides">, stepIndex: number, to: string): Promise<boolean> {
+async function sendStep(plan: Pick<StoredPlanEmail, "sessionId" | "company" | "steps" | "guides" | "dates">, stepIndex: number, to: string): Promise<boolean> {
   const site = getSiteUrl();
   const input = {
     company: plan.company,
     steps: plan.steps,
     stepIndex,
+    dates: plan.dates,
     guide: plan.guides[stepIndex] ?? null,
     planUrl: `${site}/intelligence?session=${encodeURIComponent(plan.sessionId)}`,
     manageUrl: `${site}/profile#settings-plan-email`,
@@ -63,7 +76,7 @@ async function addGuides(plan: StoredPlanEmail): Promise<void> {
     if (!guides) return;
     // Keep any guide that was already there.
     plan.guides = plan.steps.map((_, i) => plan.guides[i] ?? guides[i] ?? null);
-    await saveGuides(plan.userId, plan.sessionId, plan.steps, plan.guides);
+    await saveGuides(plan.userId, plan.sessionId, plan.steps, plan.guides, plan.dates);
   } catch (error) {
     console.warn("[Plan email] Adding day guides failed:", message(error));
   }
@@ -96,13 +109,19 @@ export async function startPlanEmails(
   const company =
     session.onboardingInput?.companyName?.trim() || session.companyIntelligence?.name?.trim() || displayDomain(session.onboardingInput?.website) || "your business";
 
+  // A plan whose founder chose when to start has a date per step: the emails follow those dates.
+  const today = localDate(timeZone, now);
+  const start = emailStart(planStepDates(plan), today);
+
   // Loopy writes how to do each day now, so day 1 already has its guide.
   const guides = await writeGuides(session, plan.steps);
-  const saved = await savePlanEmail({ userId: user.id, sessionId, company, steps: plan.steps, guides, timeZone, sendHour });
+  const saved = await savePlanEmail({ userId: user.id, sessionId, company, steps: plan.steps, guides, dates: start.dates, nextStep: start.first, timeZone, sendHour });
   if (!saved) return { ok: false, error: "unavailable", message: "Daily emails aren't set up on the server yet." };
+  // The plan starts on a later day: its first email goes out that morning.
+  if (!start.sendNow) return { ok: true, subscription: toStatus(saved) };
 
   try {
-    if (!(await sendStep(saved, 0, user.email))) throw new Error("Email isn't set up.");
+    if (!(await sendStep(saved, start.first, user.email))) throw new Error("Email isn't set up.");
   } catch (error) {
     console.error("[Plan email] Sending day 1 failed:", message(error));
     // Start clean next time rather than leaving a plan that never sent.
@@ -110,9 +129,10 @@ export async function startPlanEmails(
     return { ok: false, error: "failed", message: "Couldn't send the first email just now. Please try again in a minute." };
   }
 
-  const done = saved.steps.length <= 1;
-  await recordPlansSent([user.id], { nextStep: 1, done, date: localDate(timeZone, now) });
-  return { ok: true, subscription: toStatus({ ...saved, nextStep: 1, status: done ? "done" : "active" }) };
+  const nextStep = start.first + 1;
+  const done = saved.steps.length <= nextStep;
+  await recordPlansSent([user.id], { nextStep, done, date: today });
+  return { ok: true, subscription: toStatus({ ...saved, nextStep, status: done ? "done" : "active" }) };
 }
 
 export async function stopPlanEmails(userId: string): Promise<boolean> {
@@ -122,6 +142,34 @@ export async function stopPlanEmails(userId: string): Promise<boolean> {
 export async function changePlanHour(userId: string, sendHour: number): Promise<PlanEmailStatus | null> {
   const stored = await updatePlanHour(userId, sendHour);
   return stored ? toStatus(stored) : null;
+}
+
+/**
+ * A day of a plan said something else ("Change Tuesday's script", approved: script-change.ts). The
+ * emails keep their own copy of the steps, so if this person's emails are sending that plan, the
+ * changed day's step takes the new words, and its how-to guide is written again before it goes
+ * (the morning send writes guides that are missing). Steps already sent stay as they were. Never throws.
+ */
+export async function followPlanChange(userId: string, sessionId: string, before: PlanMessage[], after: PlanMessage[]): Promise<void> {
+  try {
+    const stored = await findPlanEmail(userId);
+    const old = latestPlan(before);
+    const now = latestPlan(after);
+    if (!stored || stored.sessionId !== sessionId || !old || !now || old.steps.length !== now.steps.length) return;
+    // Only when the emails send the plan that changed
+    if (stored.steps.length !== old.steps.length || stored.steps.some((s, i) => s !== old.steps[i])) return;
+    const changed = new Set(now.steps.flatMap((s, i) => (s !== old.steps[i] && i >= stored.nextStep ? [i] : [])));
+    if (!changed.size) return;
+    await saveGuides(
+      userId,
+      sessionId,
+      stored.steps.map((s, i) => (changed.has(i) ? now.steps[i] : s)),
+      stored.guides.map((g, i) => (changed.has(i) ? null : g)),
+      stored.dates
+    );
+  } catch (error) {
+    console.warn("[Plan email] Following a changed day failed:", message(error));
+  }
 }
 
 export interface PlanRunSummary {
@@ -158,7 +206,9 @@ async function sendBatch(batch: { userId: string; lastSentOn: string | null }[],
   const plans = await claimPlanSends(batch.map((p) => p.userId), date);
   // Every step is out already (shouldn't happen, but never send past the end).
   const over = plans.filter((plan) => plan.nextStep >= plan.steps.length);
-  const toSend = plans.filter((plan) => plan.nextStep < plan.steps.length);
+  // A step never goes out before its date (a plan that starts on a later day waits; today stays
+  // claimed, so it's looked at again tomorrow, not every few minutes).
+  const toSend = plans.filter((plan) => plan.nextStep < plan.steps.length && stepDue(plan.dates, plan.nextStep, date));
   const unguided = toSend.filter((plan) => !plan.guides[plan.nextStep]);
 
   const [emails] = await Promise.all([accountEmails(toSend.map((plan) => plan.userId)), preloadSessions(unguided.map((plan) => plan.sessionId))]);

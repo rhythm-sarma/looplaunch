@@ -1,29 +1,30 @@
 /**
- * Content tools research: the ☰ menu's Best time to post, Reference videos, News hooks and
- * Caption keywords. Six SerpApi searches, run together, for one short search term (the
- * category, "smartphones"), in the analysis's market:
+ * Content tools research: the ☰ menu's Best time to post, News hooks and Caption keywords.
+ * Five SerpApi searches, run together, for one short search term (the category,
+ * "smartphones"), in the analysis's market:
  *
  *   google_trends 12 months   which months people search the most, and the direction now
  *   google_trends 7 days      which hours and days of the week (hourly data, in local time)
  *   google_trends related     what else people search around the term (top and rising)
- *   youtube                   Shorts and videos already getting views
- *   google_news               this month's stories ("smartphones India"), for posts that ride the news
+ *   google_news              this month's stories ("smartphones India"), for posts that ride the news
  *   google_autocomplete       what people type, for captions
  *
  * Then one Gemini call turns the news into post hooks and writes three example captions.
  * Every search goes through the cache and the ledger like the rest of the research; a failed
  * one leaves its tool empty with a plain note, and never blocks the others.
  * Runs during a new analysis (gather) and, for older analyses, the first time the tools open.
+ * (A YouTube search for reference videos was the sixth until 2026-12-22, when the founder had
+ * the videos taken off the Content tab.)
  */
 
 import { writeContentIdeas } from "../ai/gemini";
-import type { CompanyIntelligence, ContentBestTime, ContentIntel, ContentKeyword, ContentNewsItem, ContentVideo } from "../intelligence/types";
+import type { CompanyIntelligence, ContentBestTime, ContentIntel, ContentKeyword, ContentNewsItem } from "../intelligence/types";
 import { createResearchCache } from "./cache";
 import { researchConfig } from "./config";
 import { ResearchLedger } from "./ledger";
 import { marketTimeZone, type SearchMarket } from "./market";
 import { categoryOf } from "./plan";
-import { canonicalQuery, createSerpApiClient, type NewsItem, type ProviderResult, type SerpApiClient, type TrendPoint, type TrendsRelated, type YouTubeVideo } from "./serpapi";
+import { canonicalQuery, createSerpApiClient, type NewsItem, type ProviderResult, type SerpApiClient, type TrendPoint, type TrendsRelated } from "./serpapi";
 
 const DAY_NAMES = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 const MONTH_LABELS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
@@ -136,34 +137,8 @@ export function summariseWeek(points: TrendPoint[], timeZone: string): Pick<Cont
 }
 
 // ──────────────────────────────────────────────
-// Videos, news, keywords
+// News, keywords
 // ──────────────────────────────────────────────
-
-/** Three Shorts and three longer videos, most viewed first (fewer of one kind: more of the other). */
-export function pickVideos(videos: YouTubeVideo[], max = 6): ContentVideo[] {
-  const seen = new Set<string>();
-  const unique = videos.filter((v) => {
-    const key = v.videoId || v.link;
-    if (seen.has(key)) return false;
-    seen.add(key);
-    return true;
-  });
-  const byViews = (a: YouTubeVideo, b: YouTubeVideo) => (b.views ?? 0) - (a.views ?? 0);
-  const shorts = unique.filter((v) => v.isShort).sort(byViews);
-  const long = unique.filter((v) => !v.isShort).sort(byViews);
-  const half = Math.ceil(max / 2);
-  const takeShorts = Math.min(shorts.length, Math.max(half, max - long.length));
-  return [...shorts.slice(0, takeShorts), ...long.slice(0, max - takeShorts)].map((v) => ({
-    title: v.title,
-    link: v.link,
-    channel: v.channel,
-    views: v.views,
-    length: v.length,
-    published: v.published,
-    thumbnail: v.thumbnail,
-    isShort: v.isShort,
-  }));
-}
 
 const STOP_WORDS = new Set(["the", "a", "an", "of", "in", "on", "for", "to", "and", "as", "by", "with", "at", "is", "are", "its", "it", "from", "after", "this", "that", "new"]);
 
@@ -296,18 +271,17 @@ export async function startContentResearch(input: ContentResearchInput): Promise
   const { market } = input;
   const term = contentTerm(input.profile);
   const timeZone = marketTimeZone(market);
-  const ledger = new ResearchLedger(input.sessionId, { content_signals: 6 });
+  const ledger = new ResearchLedger(input.sessionId, { content_signals: 5 });
   // Google News leans global even on Google India; naming the country brings its own outlets
   // and launches forward ("smartphones India": News18, Gadgets 360, The Hindu).
   const newsQuery = canonicalQuery(term).includes(canonicalQuery(market.country)) ? term : `${term} ${market.country}`;
   const ctx = { ledger, purpose: "content_signals" as const };
   const limitations: string[] = [];
 
-  const [year, week, related, youtube, news, autocomplete] = await Promise.all([
+  const [year, week, related, news, autocomplete] = await Promise.all([
     deps.serp.trends(term, market, "today 12-m", ctx),
     deps.serp.trends(term, market, "now 7-d", ctx),
     deps.serp.trendsRelated(term, market, ctx),
-    deps.serp.youtube(term, market, ctx),
     deps.serp.news(newsQuery, market, ctx),
     deps.serp.autocomplete(term, market, ctx),
   ]);
@@ -320,9 +294,7 @@ export async function startContentResearch(input: ContentResearchInput): Promise
   if (week.ok && !weekly) limitations.push(`Too few searches for "${term}" in the last 7 days to tell the best hours.`);
   const bestTime: ContentBestTime | undefined = yearly ? { ...yearly, ...(weekly ?? {}) } : undefined;
 
-  // Videos, news, keywords
-  const videos = youtube.ok ? pickVideos(youtube.data.videos) : [];
-  if (!youtube.ok) limitations.push(`YouTube search ${failNote(youtube)}.`);
+  // News, keywords
   const now = deps.now();
   // The term and the country are in nearly every headline, so they don't count when spotting repeats.
   const stories = news.ok ? pickNews(news.data.items, now, 6, newsQuery) : [];
@@ -341,7 +313,6 @@ export async function startContentResearch(input: ContentResearchInput): Promise
     timeZone,
     collectedAt: now.toISOString(),
     bestTime,
-    videos,
     news: stories,
     keywords,
     hashtags: hashtagsOf(term, keywords),

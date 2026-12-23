@@ -8,15 +8,15 @@
  */
 
 import { MIN_PLAN_STEPS } from "@/lib/plan-email/plan";
-import { conversationTurns, dayName, planDaysFrom, planOf, SCRIPT_FORMAT } from "./plan";
+import { conversationTurns, dayLabel, planDaysFrom, planOf, SCRIPT_FORMAT, withDates } from "./plan";
 import type { AskSection, ChatMessage, PlanDay, VideoScript } from "./types";
 
 export interface ContentWeek {
   /** 1 = the plan's own week */
   n: number;
-  /** The week's own days, when it has a plan */
+  /** The week's own days, when it has a plan (with their dates, for a strategy with a start date: week 2 is 7 days on) */
   days: PlanDay[];
-  /** The days ticked off (0 = Monday); only week 1 can be ticked */
+  /** The days ticked off (0 = the week's first day); only week 1 can be ticked */
   doneDays: number[];
   scripts: VideoScript[];
   /** The days its scripts' `day` numbers point at: its own, or week 1's */
@@ -54,9 +54,13 @@ export function isNextWeekRequest(text: string): boolean {
 /** Every week of this strategy, in order. Week 1 always comes first, with or without scripts. */
 export function contentWeeks(messages: ChatMessage[], strategy: ChatMessage): ContentWeek[] {
   const plan = planOf(strategy);
+  const { startDate } = strategy;
   const weeks: ContentWeek[] = [{ n: 1, days: plan.days, doneDays: strategy.doneDays ?? [], scripts: strategy.scripts ?? [], scriptDays: plan.days, from: [strategy.id] }];
   const week = (n: number): ContentWeek => {
-    while (weeks.length < n) weeks.push({ n: weeks.length + 1, days: [], doneDays: [], scripts: [], scriptDays: plan.days, from: [] });
+    while (weeks.length < n) {
+      const m = weeks.length + 1;
+      weeks.push({ n: m, days: [], doneDays: [], scripts: [], scriptDays: withDates(plan.days, startDate, m), from: [] });
+    }
     return weeks[n - 1];
   };
 
@@ -68,7 +72,7 @@ export function contentWeeks(messages: ChatMessage[], strategy: ChatMessage): Co
     if (answer.week) {
       if (answer.week.strategyId !== strategy.id || answer.week.n < 2) continue;
       const w = week(answer.week.n);
-      if (answer.week.days?.length) w.days = w.scriptDays = answer.week.days;
+      if (answer.week.days?.length) w.days = w.scriptDays = withDates(answer.week.days, startDate, answer.week.n);
       w.scripts = [...w.scripts, ...(answer.scripts ?? [])];
       w.from.push(answer.id);
       planned = Math.max(planned, answer.week.n);
@@ -76,10 +80,10 @@ export function contentWeeks(messages: ChatMessage[], strategy: ChatMessage): Co
     }
     // A next week planned day by day in the chat, before weeks were written whole
     if (question && isAboutNextWeek(question.content)) {
-      const days = planDaysFrom(answer.content);
+      const days = planDaysFrom(answer.content, startDate);
       if (days.length < MIN_PLAN_STEPS) continue;
       const w = week(++planned);
-      w.days = w.scriptDays = days;
+      w.days = w.scriptDays = withDates(days, startDate, w.n);
       w.from.push(answer.id);
     }
   }
@@ -96,35 +100,38 @@ export const weekToWrite = (weeks: ContentWeek[], section: AskSection): number =
 
 // ─── The answers that hold a new week ───
 
-/** A week's plan as Loopy's answer on the Strategy tab, day by day like the strategy's own. */
+/** A week's plan as Loopy's answer on the Strategy tab, day by day like the strategy's own ("**Tuesday 29 Dec:**" when its days have dates). */
 export function weekPlanAnswer(days: PlanDay[], n: number, scriptCount: number): string {
   return [
     `Here's week ${n}, day by day. It builds on what you've already done.`,
     `## Week ${n}: 7 days`,
-    days.map((d) => `- **${dayName(d.day)}:** ${d.task}`).join("\n"),
+    days.map((d) => `- **${dayLabel(d)}:** ${d.task}`).join("\n"),
     ...(scriptCount ? [`The ${scriptCount === 1 ? "script" : `${scriptCount} scripts`} for week ${n} ${scriptCount === 1 ? "is" : "are"} in the Content section.`] : []),
   ].join("\n\n");
 }
 
 const oneLine = (text: string) => text.replace(/\s*\n+\s*/g, " ").trim();
 
+/** One script of a week's answer: "### Script 2: …" with its parts (also used to swap in a changed script, script-change.ts). */
+export function weekScriptBlock(s: VideoScript, i: number, days: PlanDay[]): string {
+  const day = s.day && days[s.day - 1] ? dayLabel(days[s.day - 1]) : "Any day";
+  const shots = s.film.split("\n").map((line) => line.replace(/^\s*(?:[-*•]|\d+[.)])\s*/, "").trim()).filter(Boolean);
+  const caption = s.caption && [s.caption.firstLine, s.caption.body, s.caption.ask, s.caption.hashtags.join(" ")].map(oneLine).filter(Boolean).join(" ");
+  return [
+    `### Script ${i + 1}: ${s.title}`,
+    "",
+    `- **When to post**: ${day}. ${SCRIPT_FORMAT}, ${s.length.toLowerCase()}.`,
+    `- **Hook (0-3s)**: ${s.hook}${s.openingShot ? ` On screen: ${s.openingShot}` : ""}`,
+    `- **What to say**: ${oneLine(s.say)}`,
+    ...(shots.length ? ["- **What to film**:", ...shots.map((shot) => `  - ${shot}`)] : []),
+    ...(s.onScreenText ? [`- **On-screen text**: ${s.onScreenText}`] : []),
+    ...(s.cta ? [`- **Call to action**: ${s.cta}`] : []),
+    ...(caption ? [`- **Caption**: ${caption}`] : []),
+  ].join("\n");
+}
+
 /** A week's scripts as Loopy's answer, in the shape the chat lays out script by script (answer-scripts.ts). */
 export function weekAnswer(scripts: VideoScript[], n: number, days: PlanDay[], planned = false): string {
-  const blocks = scripts.map((s, i) => {
-    const day = s.day && days[s.day - 1] ? dayName(days[s.day - 1].day) : "Any day";
-    const shots = s.film.split("\n").map((line) => line.replace(/^\s*(?:[-*•]|\d+[.)])\s*/, "").trim()).filter(Boolean);
-    const caption = s.caption && [s.caption.firstLine, s.caption.body, s.caption.ask, s.caption.hashtags.join(" ")].map(oneLine).filter(Boolean).join(" ");
-    return [
-      `### Script ${i + 1}: ${s.title}`,
-      "",
-      `- **When to post**: ${day}. ${SCRIPT_FORMAT}, ${s.length.toLowerCase()}.`,
-      `- **Hook (0-3s)**: ${s.hook}${s.openingShot ? ` On screen: ${s.openingShot}` : ""}`,
-      `- **What to say**: ${oneLine(s.say)}`,
-      ...(shots.length ? ["- **What to film**:", ...shots.map((shot) => `  - ${shot}`)] : []),
-      ...(s.onScreenText ? [`- **On-screen text**: ${s.onScreenText}`] : []),
-      ...(s.cta ? [`- **Call to action**: ${s.cta}`] : []),
-      ...(caption ? [`- **Caption**: ${caption}`] : []),
-    ].join("\n");
-  });
+  const blocks = scripts.map((s, i) => weekScriptBlock(s, i, days));
   return [`Here ${scripts.length === 1 ? "is 1 new script" : `are ${scripts.length} new scripts`} for week ${n}. ${scripts.length === 1 ? "It builds" : "They build"} on the ones you have, so nothing repeats.${planned ? " What to do each day is in the Strategy section." : ""}`, ...blocks].join("\n\n");
 }

@@ -10,6 +10,7 @@ import { getSignedInClaims } from "@/lib/auth/supabase-server";
 import { rejectIfNoAccess } from "@/lib/auth/team-guard";
 import { getPlanEmail, startPlanEmails } from "@/lib/plan-email/service";
 import { rejectIfTooMany } from "@/lib/security/rate-limit";
+import { readJson } from "@/lib/security/request-body";
 
 /** One start per person every 30 seconds, so a double click can't send day 1 twice. */
 const lastStart = new Map<string, number>();
@@ -32,7 +33,7 @@ export async function POST(request: Request) {
   const limited = rejectIfTooMany(request, "email", claims.userId);
   if (limited) return limited;
 
-  const body = (await request.json().catch(() => ({}))) as { sessionId?: unknown; sendHour?: unknown; timeZone?: unknown };
+  const body = (await readJson(request)) as { sessionId?: unknown; sendHour?: unknown; timeZone?: unknown };
   if (typeof body.sessionId !== "string" || !body.sessionId) {
     return NextResponse.json({ error: "Which analysis? Open one and try again." }, { status: 400 });
   }

@@ -9,6 +9,7 @@
  */
 
 import { stripMarks } from "@/lib/intelligence/humanize";
+import { dateOfDay, dayOffset, firstDayOf, isYmd, longDate, weekCodes } from "@/lib/intelligence/start-date";
 
 export const PLAN_SEND_HOURS = [6, 7, 8, 9, 10, 11];
 export const DEFAULT_PLAN_HOUR = 8;
@@ -26,6 +27,8 @@ export interface PlanEmailStatus {
   sendHour: number;
   timeZone: string;
   status: "active" | "done";
+  /** The date of the next step (YYYY-MM-DD), for a plan with dates: nothing goes out before it */
+  nextOn?: string;
 }
 
 export interface PlanEmailData {
@@ -77,11 +80,31 @@ export function cleanGuide(raw: unknown): DayGuide | null {
 
 // ─── Finding the steps ───
 
-const DAY_ORDER = ["MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN"];
-
-/** "**MON:** Post a reel", "- Monday: Post a reel", "**Tue** - Post a reel" → the day and what to do. */
+/**
+ * "**MON:** Post a reel", "- Monday: Post a reel", "**Tue** - Post a reel", "- **Tuesday 29 Dec:** Post
+ * a reel" (a later week's answer, content-weeks.ts) → the day and what to do.
+ */
 const DAY_LINE =
-  /^\s*(?:[-*•]\s+|\d+[.)]\s+)?(?:\*\*|__)?\s*(MON(?:DAY)?|TUE(?:S|SDAY)?|WED(?:NESDAY)?|THU(?:RS?|RSDAY)?|FRI(?:DAY)?|SAT(?:URDAY)?|SUN(?:DAY)?)\b\.?\s*(?:\*\*|__)?\s*[:\-–—]\s*(?:\*\*|__)?\s*(.+)$/i;
+  /^\s*(?:[-*•]\s+|\d+[.)]\s+)?(?:\*\*|__)?\s*(MON(?:DAY)?|TUE(?:S|SDAY)?|WED(?:NESDAY)?|THU(?:RS?|RSDAY)?|FRI(?:DAY)?|SAT(?:URDAY)?|SUN(?:DAY)?)\b\.?(?:\s*,?\s*\(?\s*\d{1,2}(?:st|nd|rd|th)?\s+(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?(?:\s+\d{4})?\s*\)?)?\s*(?:\*\*|__)?\s*[:\-–—]\s*(?:\*\*|__)?\s*(.+)$/i;
+
+const SECTION_HEADING = /^\s*#{1,6}\s*.*\b7[\s-]*DAYS?\b/i;
+
+/**
+ * The day lines of a plan, in the order written: the "7 DAYS" section when there is one (it ends at
+ * the next heading, once it has started), so a later line that happens to start with "Sun-" can't
+ * sneak in.
+ */
+function dayLines(markdown: string) {
+  const lines = markdown.split(/\r?\n/);
+  const heading = lines.findIndex((line) => SECTION_HEADING.test(line));
+  const found: { line: number; token: string; day: string; step: string }[] = [];
+  for (let i = heading >= 0 ? heading + 1 : 0; i < lines.length; i++) {
+    if (heading >= 0 && found.length > 0 && /^\s*#{1,6}\s/.test(lines[i])) break;
+    const match = DAY_LINE.exec(lines[i]);
+    if (match) found.push({ line: i, token: match[1], day: match[1].slice(0, 3).toUpperCase(), step: match[2] });
+  }
+  return { lines, heading, found };
+}
 
 /** Markdown out, so the step reads cleanly in an email subject and body. */
 function plainText(markdown: string): string {
@@ -95,41 +118,130 @@ function plainText(markdown: string): string {
 }
 
 /**
- * The plan's days in order (Monday's first), each with its step. Reads the "7 DAYS" section when
- * there is one, so a later line that happens to start with "Sun-" can't sneak in.
+ * The plan's days in the order the week runs, each with its step (each day's first line counts).
+ * The week starts on `firstDay`: the start date's weekday for a founder who chose when to start
+ * (start-date.ts), else Monday, as every plan was read before.
  */
-export function planDayLines(markdown: string): { day: string; step: string }[] {
-  const lines = markdown.split(/\r?\n/);
-  const heading = lines.findIndex((line) => /^\s*#{1,6}\s*.*\b7[\s-]*DAYS?\b/i.test(line));
+export function planDayLines(markdown: string, firstDay = "MON"): { day: string; step: string }[] {
   const byDay = new Map<string, string>();
-
-  for (let i = heading >= 0 ? heading + 1 : 0; i < lines.length; i++) {
-    // The section ends at the next heading, once it has started.
-    if (heading >= 0 && byDay.size > 0 && /^\s*#{1,6}\s/.test(lines[i])) break;
-    const match = DAY_LINE.exec(lines[i]);
-    if (!match) continue;
-    const day = match[1].slice(0, 3).toUpperCase();
-    const step = plainText(match[2]);
+  for (const { day, step: raw } of dayLines(markdown).found) {
+    const step = plainText(raw);
     if (step && !byDay.has(day)) byDay.set(day, step);
   }
-
-  return DAY_ORDER.filter((day) => byDay.has(day)).map((day) => ({ day, step: byDay.get(day)! }));
+  return weekCodes(firstDay)
+    .filter((day) => byDay.has(day))
+    .map((day) => ({ day, step: byDay.get(day)! }));
 }
 
-/** The plan's steps in day order (Monday's first), as the daily emails send them. */
-export function planSteps(markdown: string): string[] {
-  return planDayLines(markdown).map((d) => d.step);
+/** The plan's steps in the order the week runs (Monday's first unless it starts on another day), as the daily emails send them. */
+export function planSteps(markdown: string, firstDay = "MON"): string[] {
+  return planDayLines(markdown, firstDay).map((d) => d.step);
 }
 
-/** The newest answer that has a day-by-day plan, if any. */
-export function latestPlan(messages: { role: string; content: string }[]): { index: number; steps: string[] } | null {
+const FULL_DAY: Record<string, string> = { MON: "monday", TUE: "tuesday", WED: "wednesday", THU: "thursday", FRI: "friday", SAT: "saturday", SUN: "sunday" };
+
+/** A day written the way another one was: "TUE" for "MON", "Wednesday" for "Tuesday". */
+function restyle(token: string, code: string): string {
+  const name = token.length > 3 ? FULL_DAY[code] : code.toLowerCase();
+  if (token === token.toUpperCase()) return name.toUpperCase();
+  if (token === token.toLowerCase()) return name;
+  return name.charAt(0).toUpperCase() + name.slice(1);
+}
+
+/**
+ * A strategy written for a week that starts on `firstDay`, with its "7 DAYS" lines in that week's
+ * order. Loopy is told the order; if it still writes the days Monday first, its first line is still
+ * meant as day 1, so the lines keep their order and their words and only the day names move along
+ * ("MON … SUN" becomes "TUE … MON"). Days written in the week's order (even with one left out)
+ * are left alone, and so is a plan without a "7 DAYS" heading or with a day written twice.
+ */
+export function alignWeek(markdown: string, firstDay: string): string {
+  const { lines, heading, found } = dayLines(markdown);
+  if (heading < 0 || found.length < MIN_PLAN_STEPS || found.length > 7) return markdown;
+  const offsets = found.map((d) => dayOffset(d.day, firstDay));
+  if (new Set(offsets).size !== offsets.length) return markdown;
+  if (offsets.every((o, i) => i === 0 || o > offsets[i - 1])) return markdown;
+  const codes = weekCodes(firstDay);
+  found.forEach((d, i) => {
+    lines[d.line] = lines[d.line].replace(d.token, restyle(d.token, codes[i]));
+  });
+  return lines.join("\n");
+}
+
+/**
+ * The plan with one day's line saying something else ("Change Tuesday's script", approved): only the
+ * words after that day's "**TUE:**" change, and every other character stays as it was. Unchanged
+ * when the plan has no line for that day.
+ */
+export function replaceDayLine(markdown: string, day: string, task: string): string {
+  const { lines, found } = dayLines(markdown);
+  const at = found.find((d) => d.day === day);
+  if (!at) return markdown;
+  const line = lines[at.line];
+  // "**TUE: Post a reel**": the closing stars belong to the line, not to what it says
+  const close = /(\*\*|__)\s*$/.exec(at.step);
+  const keep = close && (at.step.split(close[1]).length - 1) % 2 === 1 ? close[0] : "";
+  lines[at.line] = `${line.slice(0, line.length - at.step.length)}${task}${keep}`;
+  // Put back the line breaks as they were ("\r\n" stays "\r\n")
+  const breaks = markdown.match(/\r?\n/g) ?? [];
+  return lines.map((l, i) => l + (breaks[i] ?? "")).join("");
+}
+
+/** An answer as latestPlan reads it; a later week's answer points to its strategy (content-weeks.ts). */
+export interface PlanMessage {
+  id?: string;
+  role: string;
+  content: string;
+  startDate?: string;
+  week?: { n: number; strategyId: string };
+}
+
+export interface FoundPlan {
+  index: number;
+  steps: string[];
+  /** Each step's day ("TUE"), same order as steps */
+  days: string[];
+  /** When the plan's strategy has a start date: that date, and which week of it this plan is (1 = its own) */
+  startDate?: string;
+  week: number;
+}
+
+/** The newest answer that has a day-by-day plan, if any, read in the order its week runs. */
+export function latestPlan(messages: PlanMessage[]): FoundPlan | null {
   for (let i = messages.length - 1; i >= 0; i--) {
-    if (messages[i].role !== "assistant") continue;
-    const steps = planSteps(messages[i].content);
-    if (steps.length >= MIN_PLAN_STEPS) return { index: i, steps };
+    const message = messages[i];
+    if (message.role !== "assistant") continue;
+    const chosen = (message.week ? messages.find((m) => m.id === message.week!.strategyId) : message)?.startDate;
+    const startDate = isYmd(chosen) ? chosen : undefined;
+    const lines = planDayLines(message.content, firstDayOf(startDate));
+    if (lines.length >= MIN_PLAN_STEPS) {
+      return { index: i, steps: lines.map((d) => d.step), days: lines.map((d) => d.day), startDate, week: message.week?.n ?? 1 };
+    }
   }
   return null;
 }
+
+/** The real date of each step, when the plan has a start date. */
+export function planStepDates(plan: Pick<FoundPlan, "days" | "startDate" | "week">): string[] | undefined {
+  const { startDate } = plan;
+  if (!startDate) return undefined;
+  const dates = plan.days.map((day) => dateOfDay(startDate, day, plan.week));
+  return dates.every((d): d is string => Boolean(d)) ? dates : undefined;
+}
+
+/**
+ * Where someone's emails start, for a plan with dates: today's step goes out at once, steps from
+ * days already gone are skipped, and a plan that starts later sends nothing until its first day.
+ * A plan without dates, or whose week is over, starts at step 1 at once, as before (its dates dropped).
+ */
+export function emailStart(dates: string[] | undefined, today: string): { first: number; sendNow: boolean; dates?: string[] } {
+  const first = dates ? dates.findIndex((d) => d >= today) : -1;
+  if (!dates || first < 0) return { first: 0, sendNow: true };
+  return { first, sendNow: dates[first] <= today, dates };
+}
+
+/** A step never goes out before its date. */
+export const stepDue = (dates: (string | null)[], step: number, today: string) => !dates[step] || dates[step]! <= today;
 
 export function hourLabel(hour: number): string {
   const h = hour % 12 === 0 ? 12 : hour % 12;
@@ -143,6 +255,8 @@ export interface PlanEmailInput {
   steps: string[];
   /** Which step this email is about (0 = day 1) */
   stepIndex: number;
+  /** Each step's real date (YYYY-MM-DD), when the founder chose when to start */
+  dates?: (string | null)[];
   /** How to do today's step, when Loopy has written it */
   guide?: DayGuide | null;
   /** The analysis, with the whole plan */
@@ -157,17 +271,25 @@ export function planEmailSubject({ steps, stepIndex }: Pick<PlanEmailInput, "ste
   return `Day ${stepIndex + 1} of ${steps.length}: ${shorten(steps[stepIndex], 70)}`;
 }
 
+/** "Tuesday 22 December" for a step of a plan with dates, else nothing. */
+const dateOf = (input: Pick<PlanEmailInput, "dates">, index: number) => {
+  const date = input.dates?.[index];
+  return date ? longDate(date) : "";
+};
+
 function closingLine(input: PlanEmailInput): { label: string; text: string } {
   const next = input.steps[input.stepIndex + 1];
+  const on = dateOf(input, input.stepIndex + 1);
   return next
-    ? { label: "Tomorrow", text: next }
+    ? { label: on ? `Next, ${on}` : "Tomorrow", text: next }
     : { label: "That's the plan", text: "This was the last step. Open Loop Launch for your next plan when you're ready." };
 }
 
 export function planEmailText(input: PlanEmailInput): string {
   const { company, steps, stepIndex, planUrl, manageUrl, guide } = input;
   const closing = closingLine(input);
-  const lines = [`Day ${stepIndex + 1} of ${steps.length} of your plan for ${company}.`, "", `Today: ${steps[stepIndex]}`];
+  const on = dateOf(input, stepIndex);
+  const lines = [`Day ${stepIndex + 1} of ${steps.length} of your plan for ${company}${on ? `, ${on}` : ""}.`, "", `Today: ${steps[stepIndex]}`];
   if (guide) {
     lines.push("", guide.goal, "", `Do this today${guide.time ? ` (${guide.time.toLowerCase()})` : ""}:`);
     guide.tasks.forEach((task, i) => lines.push(`${i + 1}. ${task}`));
@@ -231,11 +353,13 @@ export function planEmailHtml(input: PlanEmailInput): string {
     )
     .join("");
   const goal = guide ? `<p style="margin:10px 0 0;font-size:14px;line-height:21px;color:#52525B">${escapeHtml(guide.goal)}</p>` : "";
+  const on = dateOf(input, stepIndex);
+  const date = on ? `<span style="font-weight:400;color:#71717A"> · ${escapeHtml(on)}</span>` : "";
 
   return `<!DOCTYPE html><html><body style="margin:0;background:#FAFAFA">
 <div style="max-width:560px;margin:0 auto;padding:32px 24px;font-family:${FONT};color:#18181B">
 <p style="margin:0 0 6px;font-size:13px;color:#71717A">Loop Launch · Your plan for ${escapeHtml(company)}</p>
-<h1 style="margin:0 0 12px;font-size:22px;line-height:28px;font-weight:600">Day ${stepIndex + 1} of ${steps.length}</h1>
+<h1 style="margin:0 0 12px;font-size:22px;line-height:28px;font-weight:600">Day ${stepIndex + 1} of ${steps.length}${date}</h1>
 <table role="presentation" cellpadding="0" cellspacing="0" style="margin:0 0 20px"><tr>${progress}</tr></table>
 <div style="padding:18px 20px;border-radius:12px;background:#FFFFFF;border:1px solid #E4E4E7">
 <p style="${LABEL};margin-bottom:6px">Today</p>

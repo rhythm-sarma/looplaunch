@@ -21,6 +21,7 @@ import type {
 import { sharedCache } from "@/lib/cache/shared-cache";
 import { getSupabase } from "@/lib/db/supabase";
 import { displayDomain, userQuestions, type SessionSummary } from "./summary";
+import { followUpToDelete, putBack } from "./plan";
 
 // ──────────────────────────────────────────────
 // Constants
@@ -395,8 +396,9 @@ export async function getSession(
   // If not in memory, query Supabase
   session ??= await loadSession(sessionId);
 
-  // Handle demo / test session
-  if (!session && (sessionId === "test" || sessionId.startsWith("test_") || sessionId === "demo")) {
+  // Demo analyses, for trying the app without a database. Never beside real ones: anyone could
+  // fill the server's memory with made-up test_ IDs.
+  if (!session && !getSupabase() && (sessionId === "test" || sessionId.startsWith("test_") || sessionId === "demo")) {
     session = createTestSession(sessionId);
     memory.set(sessionId, session);
   }
@@ -468,6 +470,64 @@ export async function updateMessage(
   const error = await saveFields(sessionId, { messages, updated_at: session.updatedAt });
   if (error) console.warn(`[Supabase Store] Error updating a message in session ${sessionId}:`, error.message);
   return messages[index];
+}
+
+/**
+ * Change several saved messages in one save, all or none: a script put into the plan changes the
+ * script, its day in the plan and the answer that offered it together (script-change.ts), so a
+ * reload never finds half of it. Null, with nothing changed, if any of them isn't there.
+ */
+export async function updateMessages(
+  sessionId: string,
+  patches: { id: string; patch: Partial<Omit<ChatMessage, "id" | "role">> }[]
+): Promise<ChatMessage[] | null> {
+  const session = await getSession(sessionId);
+  const messages = session?.messages;
+  if (!session || !messages) return null;
+  const at = patches.map((p) => messages.findIndex((m) => m.id === p.id));
+  if (at.some((i) => i < 0)) return null;
+  patches.forEach((p, k) => {
+    messages[at[k]] = { ...messages[at[k]], ...p.patch };
+  });
+  session.updatedAt = new Date().toISOString();
+  getMemoryStore().set(sessionId, session);
+
+  const error = await saveFields(sessionId, { messages, updated_at: session.updatedAt });
+  if (error) console.warn(`[Supabase Store] Error updating messages in session ${sessionId}:`, error.message);
+  return at.map((i) => messages[i]);
+}
+
+/**
+ * Delete one follow-up from an analysis: a question with Loopy's answer to it, or an answer saved
+ * without its question (plan.ts followUpToDelete says which messages). Works on the session's own
+ * messages array, like addMessagesToSession, so the copy in memory never serves the old conversation
+ * and an answer saved meanwhile isn't lost. "refused" for a strategy or the prompt that asked for it;
+ * "failed" when the save didn't go through, and then they're back in memory too.
+ */
+export async function deleteFollowUp(
+  sessionId: string,
+  messageId: string
+): Promise<{ removed: string[] } | "not-found" | "refused" | "failed"> {
+  const session = await getSession(sessionId);
+  const messages = session?.messages;
+  if (!session || !messages?.some((m) => m.id === messageId)) return "not-found";
+  const ids = followUpToDelete(messages, messageId);
+  if (!ids) return "refused";
+
+  const before = [...messages];
+  const gone = new Set(ids);
+  messages.splice(0, messages.length, ...messages.filter((m) => !gone.has(m.id)));
+  session.updatedAt = new Date().toISOString();
+  getMemoryStore().set(sessionId, session);
+
+  const error = await saveFields(sessionId, { messages, updated_at: session.updatedAt });
+  if (error) {
+    console.warn(`[Supabase Store] Error deleting a question in session ${sessionId}:`, error.message);
+    // The database still has them, so memory should too
+    messages.splice(0, messages.length, ...putBack(messages, before, ids));
+    return "failed";
+  }
+  return { removed: ids };
 }
 
 /**

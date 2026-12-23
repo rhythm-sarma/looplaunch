@@ -12,6 +12,17 @@ describe("crawler URL safety (SSRF)", () => {
     for (const ip of ["93.184.216.34", "8.8.8.8", "2606:4700::1111"]) assert.ok(!isPrivateAddress(ip), ip);
   });
 
+  test("private addresses dressed up as IPv6", () => {
+    const wrapped = ["::ffff:7f00:1", "::127.0.0.1", "64:ff9b::a9fe:a9fe", "64:ff9b::10.0.0.5", "2002:7f00:1::", "2001:0:7f00:1::", "fec0::1", "ff02::1", "::"];
+    for (const ip of wrapped) assert.ok(isPrivateAddress(ip), ip);
+    for (const ip of ["::ffff:8.8.8.8", "64:ff9b::808:808", "2001:4860:4860::8888", "2400:cb00:2048:1::6814:1"]) assert.ok(!isPrivateAddress(ip), ip);
+  });
+
+  test("sites on WordPress.com can be read, the reserved addresses beside them can't", () => {
+    assert.ok(!isPrivateAddress("192.0.78.13"));
+    for (const ip of ["192.0.0.8", "192.0.2.1"]) assert.ok(isPrivateAddress(ip), ip);
+  });
+
   test("refuses unsafe URLs before any request", async () => {
     const cases = [
       "http://localhost:3000/admin",
@@ -37,6 +48,11 @@ describe("crawler URL safety (SSRF)", () => {
     }) as typeof fetch;
     await assert.rejects(safeFetch("https://example.com/", { fetchImpl, resolve: publicDns }), UnsafeUrlError);
     assert.deepEqual(asked, ["https://example.com/"], "the internal address is never requested");
+  });
+
+  test("a hostname that turns internal after the check is refused when connecting", async () => {
+    // The check is told "localhost." is public; connecting looks it up for real.
+    await assert.rejects(safeFetch("http://localhost./", { resolve: publicDns }), (error: Error) => error.cause instanceof UnsafeUrlError);
   });
 
   test("follows public redirects and caps the body", async () => {

@@ -3,17 +3,20 @@ import type { AnalysisSection, AskSection } from "@/lib/intelligence/types";
 /**
  * The analysis page's tabs, in order. The URL keeps the open one (?tab=content). The mind map
  * comes second (the team's ask, 2026-12-13): the plan, then the plan at a glance, then its videos.
+ * "More for your posts" (the founder's words, 2026-12-23) holds the content tools and the Instagram
+ * score, which used to sit under the scripts.
  */
 export const TABS: { id: AnalysisSection; label: string }[] = [
   { id: "strategy", label: "Strategy" },
   { id: "mindmap", label: "Mind map" },
   { id: "content", label: "Content" },
+  { id: "post", label: "More for your posts" },
   { id: "research", label: "Research" },
 ];
 
 export const isSection = (value: string | null | undefined): value is AnalysisSection => TABS.some((t) => t.id === value);
 
-/** People ask Loopy on Strategy and Content only (the team's ask, 2026-12-19); the other two tabs just show things. */
+/** People ask Loopy on Strategy and Content only (the team's ask, 2026-12-19); the other tabs just show things. */
 export const asksLoopy = (tab: AnalysisSection): tab is AskSection => tab === "strategy" || tab === "content";
 
 /** The question bar's placeholder on each tab. */
@@ -32,12 +35,6 @@ export const THREAD_TITLE: Record<AskSection, string> = {
 export const THREAD_INTRO: Record<AskSection, string> = {
   strategy: "Ask about buyers, prices, competitors or the plan itself. For videos, captions and posts, ask in Content.",
   content: "Ask for ideas, captions, hooks or changes to a script. Loopy knows your plan.",
-};
-
-/** Questions worth asking on the Content tab. (The Strategy tab's come from strategy-chat.ts strategySuggestions.) */
-export const CONTENT_STARTERS = {
-  withScripts: ["Which script should I film first?", "Write captions and hashtags for these videos", "Make the hooks punchier"],
-  beforeScripts: ["What kind of videos fit my buyers?", "How often should I post this week?", "Give me 5 Reel ideas for this plan"],
 };
 
 export const EASE_OUT = [0.22, 1, 0.36, 1] as const;

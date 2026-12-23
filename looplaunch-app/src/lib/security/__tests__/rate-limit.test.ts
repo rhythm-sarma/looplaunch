@@ -50,6 +50,20 @@ describe("clientAddress", () => {
   test("falls back to 'unknown'", () => {
     assert.equal(clientAddress(req({})), "unknown");
   });
+
+  test("an IPv6 visitor's whole block counts as one, however the address is written", () => {
+    const from = (ip: string) => clientAddress(req({ "cf-connecting-ip": ip }));
+    assert.equal(from("2001:db8:1:2::1"), "2001:db8:1:2::/64");
+    assert.equal(from("2001:db8:1:2:ffff:eeee:dddd:cccc"), from("2001:db8:1:2::1"));
+    assert.equal(from("2001:0DB8:0001:0002::1"), from("2001:db8:1:2::1"));
+    assert.equal(from("2001:db8::1"), "2001:db8:0:0::/64");
+    // The neighbour's block is someone else.
+    assert.notEqual(from("2001:db8:1:3::1"), from("2001:db8:1:2::1"));
+  });
+
+  test("an IPv4 address written as IPv6 is still that one visitor", () => {
+    assert.equal(clientAddress(req({ "cf-connecting-ip": "::ffff:203.0.113.7" })), "203.0.113.7");
+  });
 });
 
 describe("rejectIfTooMany", () => {

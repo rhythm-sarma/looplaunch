@@ -43,11 +43,13 @@ import { ThemeToggle } from "@/components/ui/ThemeToggle";
 import { APP_HEADER_STYLE, PageTransition } from "@/components/app/PageTransition";
 import { useAuthUser } from "@/lib/auth/use-auth-user";
 import {
-  dayName,
+  dayLabel,
+  followUpToDelete,
   mindMapFromPlan,
   nextDayIndex,
   planDaysFrom,
   planOf,
+  putBack,
   sectionThread,
   sevenDayPrompt,
   statusOf,
@@ -55,17 +57,30 @@ import {
   swapHook,
   withStatus,
   type ScriptOpening,
+  type ThreadTurn,
 } from "@/lib/intelligence/plan";
 import { parseMindMap, type MindMapLink } from "@/lib/intelligence/mind-map";
 import { createOptimisticSaves } from "@/lib/optimistic";
 import { contentPreviewOf } from "@/lib/intelligence/content-preview";
 import { contentWeeks } from "@/lib/intelligence/content-weeks";
+import { matchScriptTarget, scriptChangeTargets, type ScriptTarget } from "@/lib/intelligence/script-change";
 import { AI_BUSY, GIVE_UP_AFTER_MS, untilWritten } from "@/lib/intelligence/still-writing";
+import {
+  BACKGROUND_CHECK_MS,
+  ON_SCREEN_CHECK_MS,
+  backgroundTicks,
+  notifyWanted,
+  readyMessages,
+  readyTag,
+  rememberNotify,
+  tabStore,
+} from "@/lib/intelligence/notify-ready";
 import { MIN_PLAN_STEPS } from "@/lib/plan-email/plan";
 import { AnalysisTabs } from "@/components/intelligence/workspace/AnalysisTabs";
 import { StrategyTab, type StrategyFocus } from "@/components/intelligence/workspace/StrategyTab";
 import type { ContentFocus } from "@/components/intelligence/workspace/ContentTab";
-import { SectionThread } from "@/components/intelligence/workspace/SectionThread";
+import { SectionThread, type DeleteInfo } from "@/components/intelligence/workspace/SectionThread";
+import { useSheetNotice } from "@/components/intelligence/workspace/sheet-notice";
 import type { Origin } from "@/components/intelligence/workspace/ToolCards";
 import { ASK_PLACEHOLDER, EASE_OUT, asksLoopy, isSection } from "@/components/intelligence/workspace/tabs";
 
@@ -76,6 +91,7 @@ import { ASK_PLACEHOLDER, EASE_OUT, asksLoopy, isSection } from "@/components/in
 // The page opens on the Strategy tab, so it comes with only that. The rest follows as soon as the
 // plan is on screen and the browser has a moment (see "Bring in the other tabs"), or when it's needed.
 const loadContentTab = () => import("@/components/intelligence/workspace/ContentTab");
+const loadPostTab = () => import("@/components/intelligence/workspace/PostTab");
 const loadMindMap = () => import("@/components/intelligence/MindMap");
 const loadContentTools = () => import("@/components/intelligence/ContentTools");
 
@@ -89,6 +105,7 @@ const tabLoading = (label: string) =>
   };
 
 const ContentTab = dynamic(() => loadContentTab().then((m) => m.ContentTab), { ssr: false, loading: tabLoading("Opening your content") });
+const PostTab = dynamic(() => loadPostTab().then((m) => m.PostTab), { ssr: false, loading: tabLoading("Opening your post tools") });
 const MindMapView = dynamic(() => loadMindMap().then((m) => m.MindMapView), { ssr: false, loading: tabLoading("Drawing your mind map") });
 const ContentTools = dynamic(() => loadContentTools().then((m) => m.ContentTools), { ssr: false });
 const PlanTour = dynamic(() => import("@/components/tour/PlanTour").then((m) => m.PlanTour), { ssr: false });
@@ -118,6 +135,9 @@ const STAGE_LABELS: Record<PipelineStatus, string> = {
 
 const without = <T,>(record: Record<string, T>, key: string): Record<string, T> => Object.fromEntries(Object.entries(record).filter(([k]) => k !== key));
 const isDayPlan = (m: ChatMessage) => planDaysFrom(m.content).length >= MIN_PLAN_STEPS;
+const withoutIds = (list: ChatMessage[], ids: Set<string>) => (ids.size ? list.filter((m) => !ids.has(m.id)) : list);
+/** A question shown before the server saved it (handleAsk), or an answer kept without the saved list: only on this page */
+const onlyHere = (id: string) => id.startsWith("user-") || id.startsWith("assistant-");
 
 // ──────────────────────────────────────────────
 // Main Intelligence Page Component
@@ -133,6 +153,7 @@ function IntelligencePageContent() {
   const router = useRouter();
   const sessionId = searchParams.get("session");
   const tabParam = searchParams.get("tab");
+  useSheetNotice(searchParams.get("sheet"));
 
   // Pipeline & Session state
   const [status, setStatus] = useState<StatusResponse | null>(null);
@@ -145,6 +166,9 @@ function IntelligencePageContent() {
   useEffect(() => {
     messagesRef.current = messages;
   }, [messages]);
+  // Questions and answers deleted on this page: a conversation the server sent before the delete
+  // landed (an answer arriving, a poll) mustn't bring them back.
+  const deletedRef = useRef(new Set<string>());
   // Messages already saved when the page opened; only the ones after them animate in.
   const [baseCount, setBaseCount] = useState<number | null>(null);
   // What's typed in the question bar, kept for each tab that has one
@@ -172,7 +196,7 @@ function IntelligencePageContent() {
 
   // ─── Tabs ───
   const [tab, setTab] = useState<AnalysisSection>(isSection(tabParam) ? tabParam : "strategy");
-  /** The tab whose questions the bar asks. The mind map and Research only show things, so they have no bar. */
+  /** The tab whose questions the bar asks. The mind map, More for your posts and Research only show things, so they have no bar. */
   const askTab = asksLoopy(tab) ? tab : null;
   const openedTab = useRef(tab);
   const [strategyFocus, setStrategyFocus] = useState<StrategyFocus | null>(null);
@@ -240,6 +264,9 @@ function IntelligencePageContent() {
   useEffect(() => {
     keepPollingRef.current = isGathering || waitingForStrategy;
   }, [isGathering, waitingForStrategy]);
+  // "Notify me" is on (see the wait screen), and a check on the research right now
+  const notifyRef = useRef(false);
+  const checkNowRef = useRef<() => void>(() => {});
 
   useEffect(() => {
     if (!sessionId) return;
@@ -272,7 +299,7 @@ function IntelligencePageContent() {
           setBaseCount((b) => b ?? data.messages!.length);
           setMessages((prev) => {
             if (prev.length === 0 || data.messages!.length >= prev.length) {
-              return data.messages!;
+              return withoutIds(data.messages!, deletedRef.current);
             }
             return prev;
           });
@@ -293,13 +320,25 @@ function IntelligencePageContent() {
 
     poll();
 
-    const interval = setInterval(() => {
+    const check = () => {
       if (keepPollingRef.current && !asking) poll();
-    }, 1500);
+    };
+    checkNowRef.current = check;
+    const interval = setInterval(() => {
+      // In a background tab with "Notify me" on, a worker checks instead: Chrome slows this timer there.
+      if (!(document.hidden && notifyRef.current)) check();
+    }, ON_SCREEN_CHECK_MS);
+    // Back on the tab: check at once, not at the slowed timer's next turn.
+    const onShow = () => {
+      if (!document.hidden) check();
+    };
+    document.addEventListener("visibilitychange", onShow);
 
     return () => {
       isMounted = false;
       clearInterval(interval);
+      document.removeEventListener("visibilitychange", onShow);
+      checkNowRef.current = () => {};
     };
   }, [sessionId]);
 
@@ -320,6 +359,105 @@ function IntelligencePageContent() {
   useEffect(() => {
     shownPlanRef.current = selected?.message.id;
   }, [selected?.message.id]);
+
+  // ─── "Change Tuesday's script": the Content tab's chips. A new script offered in a card, then put into the plan ───
+  const scriptTargets = selected ? scriptChangeTargets(messages, selected.message) : [];
+  // The answer an option is being written into, and the one being put into the plan
+  const [scriptWriting, setScriptWriting] = useState<string | null>(null);
+  const [scriptApproving, setScriptApproving] = useState<string | null>(null);
+  const [scriptErrors, setScriptErrors] = useState<Record<string, string>>({});
+  const scriptBusy = scriptWriting !== null || scriptApproving !== null;
+  /** Writes one option: the first, with the question and its card (`temp`: their copies shown meanwhile), or another. */
+  const writeScriptOption = async (body: Record<string, unknown>, temp: string[] = []) => {
+    let answerId = typeof body.messageId === "string" ? body.messageId : temp[1];
+    // The saved copies take the place of what's shown, the question and its card the first time
+    const adopt = (saved: unknown) => {
+      if (!Array.isArray(saved) || saved.length === 0) return;
+      const list = saved as ChatMessage[];
+      const byId = new Map(list.map((m) => [m.id, m]));
+      const swap = temp.length === 2 && list.length === 2 ? new Map([[temp[0], list[0]], [temp[1], list[1]]]) : null;
+      setMessages((prev) => withoutIds(prev.map((m) => swap?.get(m.id) ?? byId.get(m.id) ?? m), deletedRef.current));
+      if (swap) temp = [];
+      const card = list.find((m) => m.scriptChange);
+      if (card && card.id !== answerId) {
+        answerId = card.id;
+        setScriptWriting(card.id);
+      }
+    };
+    const dropTemp = () => {
+      const gone = new Set(temp);
+      if (gone.size) setMessages((prev) => prev.filter((m) => !gone.has(m.id)));
+      temp = [];
+    };
+    setScriptWriting(answerId);
+    setScriptErrors((e) => without(e, answerId));
+    try {
+      const { ok, data } = await untilWritten<{ messages?: ChatMessage[]; error?: string; loginRequired?: boolean }>((pending) => {
+        if (pending) adopt(pending.messages);
+        return fetch("/api/intelligence/script-change", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(pending ? { sessionId, messageId: answerId, waiting: true } : { sessionId, ...body }),
+        });
+      });
+      adopt(data.messages);
+      if (ok) return;
+      if (data.loginRequired) {
+        dropTemp();
+        askToLogIn("chat");
+        return;
+      }
+      throw new Error(data.error || "Loopy couldn't write a new script just now. Please try again in a moment.");
+    } catch (err) {
+      const why = err instanceof TypeError ? "Couldn't reach Loop Launch. Check your connection and try again." : err instanceof Error ? err.message : "Please try again in a moment.";
+      // Nothing was saved: the question goes, with a note why
+      if (temp.length) {
+        dropTemp();
+        toast("Couldn't write a new script", { description: why, tone: "error" });
+      } else setScriptErrors((e) => ({ ...e, [answerId]: why }));
+    } finally {
+      setScriptWriting(null);
+    }
+  };
+  const askForNewScript = (target: ScriptTarget, question: string) => {
+    if (!sessionId) return;
+    setSendCount((n) => n + 1);
+    const at = Date.now();
+    const timestamp = new Date().toISOString();
+    const temp = [`user-${at}`, `assistant-${at}`];
+    const { strategyId, holderId, scriptId, week, day, dayLabel } = target;
+    setMessages((prev) => [
+      ...prev,
+      { id: temp[0], role: "user", content: question, timestamp, section: "content" },
+      { id: temp[1], role: "assistant", content: "", timestamp, section: "content", queryIntent: "script_change", scriptChange: { strategyId, holderId, scriptId, week, day, dayLabel, options: [] } },
+    ]);
+    window.setTimeout(() => document.getElementById("thread-end-content")?.scrollIntoView({ behavior: "smooth", block: "end" }), 80);
+    void writeScriptOption({ holderId, scriptId, question }, temp);
+  };
+  const approveScript = async (answerId: string, option: number) => {
+    if (!sessionId || scriptBusy) return;
+    setScriptApproving(answerId);
+    try {
+      const res = await fetch("/api/intelligence/script-change", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ sessionId, messageId: answerId, option }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !Array.isArray(data.messages)) throw new Error(typeof data.error === "string" ? data.error : "Please try again in a moment.");
+      const saved = new Map((data.messages as ChatMessage[]).map((m) => [m.id, m]));
+      setMessages((prev) => prev.map((m) => saved.get(m.id) ?? m));
+      const day = saved.get(answerId)?.scriptChange?.dayLabel.split(/[ ,]/)[0];
+      toast(day ? `${day}'s new script is in your plan` : "The new script is in your plan", { description: "The Content tab, Your 7 days and the mind map use it now." });
+    } catch (err) {
+      toast("Couldn't put it into your plan", {
+        description: err instanceof TypeError ? "Check your connection and try again." : err instanceof Error ? err.message : "Please try again in a moment.",
+        tone: "error",
+      });
+    } finally {
+      setScriptApproving(null);
+    }
+  };
 
   // ─── The question bar grows with what's in it, typed or put there for them ───
   const draft = askTab ? drafts[askTab] : "";
@@ -342,6 +480,18 @@ function IntelligencePageContent() {
     }
     const questionText = (explicitQuestion ?? (section ? drafts[section] : "")).trim();
     if (!questionText || !sessionId || isAsking) return;
+    // One thing at a time: a new script is being written or put into the plan
+    if (scriptBusy) {
+      toast("Loopy is on a script", { description: "Send this when the new script is in.", tone: "info" });
+      return;
+    }
+    // "Change Tuesday's script", picked from the chips or typed: a new script in a card, not a chat answer
+    const scriptTarget = section === "content" ? matchScriptTarget(questionText, scriptTargets) : null;
+    if (scriptTarget) {
+      if (explicitQuestion === undefined) setDrafts((d) => ({ ...d, content: "" }));
+      askForNewScript(scriptTarget, questionText);
+      return;
+    }
 
     setSendCount((n) => n + 1);
 
@@ -404,7 +554,7 @@ function IntelligencePageContent() {
       }
 
       if (data.messages && Array.isArray(data.messages)) {
-        setMessages(data.messages);
+        setMessages(withoutIds(data.messages, deletedRef.current));
         const lastMsg = data.messages[data.messages.length - 1];
         if (lastMsg && lastMsg.role === "assistant") {
           setLatestStreamingMsgId(lastMsg.id || `stream-${Date.now()}`);
@@ -562,11 +712,12 @@ function IntelligencePageContent() {
       })
       .catch(() => toast("Couldn't save that", { description: "Check your connection and set the status again.", tone: "error" }));
   };
-  const scoreProfile = async (messageId: string, text: string, images: Blob[]) => {
+  const scoreProfile = async (messageId: string, text: string, images: Blob[], username?: string) => {
     const form = new FormData();
     form.append("sessionId", sessionId ?? "");
     form.append("messageId", messageId);
     form.append("text", text);
+    if (username) form.append("username", username);
     images.forEach((img, i) => form.append("images", img, img instanceof File ? img.name : `screenshot-${i + 1}.jpg`));
     const { ok, data } = await untilWritten<{ run?: string; profileScore?: ProfileScore; error?: string }>((pending) =>
       pending?.run
@@ -654,7 +805,7 @@ function IntelligencePageContent() {
   // Once the plan is on screen and the browser is idle, so opening them is instant.
   useEffect(() => {
     if (!showConversation) return;
-    const load = () => void Promise.all([loadContentTab(), loadMindMap(), loadContentTools()]).catch(() => {});
+    const load = () => void Promise.all([loadContentTab(), loadPostTab(), loadMindMap(), loadContentTools()]).catch(() => {});
     // Safari has no requestIdleCallback
     if (!("requestIdleCallback" in window)) {
       const timer = setTimeout(load, 1500);
@@ -674,37 +825,99 @@ function IntelligencePageContent() {
   const hidePlanReady = useCallback(() => setPlanReady(false), []);
   const firstDay = planReady && plan?.days[0];
 
-  // "Notify me when it's ready": a browser notification once the plan is ready, if the tab is in the background.
+  // "Notify me when it's ready": a browser notification once the plan is ready, if the tab is in the
+  // background (lib/intelligence/notify-ready.ts). The choice is kept for this tab, per analysis, so a
+  // reload or a remount during the wait still notifies.
   const [notify, setNotify] = useState(false);
+  useEffect(() => {
+    // The tab's storage is only there in the browser, so it's read after the first render.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setNotify(notifyWanted(tabStore(), sessionId));
+  }, [sessionId]);
+  useEffect(() => {
+    notifyRef.current = notify;
+  }, [notify]);
+  const chooseNotify = (on: boolean) => {
+    setNotify(on);
+    rememberNotify(tabStore(), sessionId, on);
+  };
+
+  // While they wait in another tab, a worker keeps checking on the research every few seconds.
+  useEffect(() => {
+    if (!notify || !showInitialWait) return;
+    let stop: (() => void) | null = null;
+    const follow = () => {
+      if (document.hidden && !stop) {
+        stop = backgroundTicks(BACKGROUND_CHECK_MS, () => checkNowRef.current());
+      } else if (!document.hidden && stop) {
+        stop();
+        stop = null;
+      }
+    };
+    follow();
+    document.addEventListener("visibilitychange", follow);
+    return () => {
+      document.removeEventListener("visibilitychange", follow);
+      stop?.();
+    };
+  }, [notify, showInitialWait]);
+
+  // The moment the wait ends: one notification per analysis (its tag), and clicking it brings this tab forward.
   const wasWaitingRef = useRef(showInitialWait);
+  const notifiedRef = useRef<string | null>(null);
   useEffect(() => {
     const wasWaiting = wasWaitingRef.current;
     wasWaitingRef.current = showInitialWait;
-    if (!wasWaiting || showInitialWait || !hasAnswer) return;
-    if (notify && document.visibilityState === "hidden" && "Notification" in window && Notification.permission === "granted") {
-      new Notification("Your Loop Launch plan is ready", { body: `Loopy has written the 7-day strategy for ${companyName}.`, icon: "/icon.png" });
+    if (!wasWaiting || showInitialWait || !hasAnswer || !sessionId || notifiedRef.current === sessionId) return;
+    const send = readyMessages({
+      asked: notify,
+      hidden: document.hidden,
+      permission: "Notification" in window ? Notification.permission : "unsupported",
+    });
+    if (!send.toast) return;
+    notifiedRef.current = sessionId;
+    rememberNotify(tabStore(), sessionId, false);
+    if (send.notification) {
+      try {
+        const note = new Notification("Your Loop Launch plan is ready", {
+          body: `Loopy has written the 7-day strategy for ${companyName}.`,
+          icon: "/icon.png",
+          tag: readyTag(sessionId),
+        });
+        note.onclick = () => {
+          window.focus();
+          note.close();
+        };
+      } catch {
+        // Some phone browsers only notify from a service worker; the toast still says it's ready.
+      }
     }
-    if (notify) toast("Your plan is ready", { description: `The 7-day strategy for ${companyName} is open.` });
-  }, [showInitialWait, hasAnswer, notify, companyName]);
+    toast("Your plan is ready", { description: `The 7-day strategy for ${companyName} is open.` });
+  }, [showInitialWait, hasAnswer, notify, companyName, sessionId]);
 
   const toggleNotify = async (on: boolean) => {
     if (!on) {
-      setNotify(false);
+      chooseNotify(false);
       return;
     }
     if (!("Notification" in window)) {
-      setNotify(true);
+      chooseNotify(true);
       toast("We'll tell you here", { description: "This browser can't show notifications, so watch for a message on this page.", tone: "info" });
       return;
     }
     const permission = Notification.permission === "default" ? await Notification.requestPermission() : Notification.permission;
     if (permission === "denied") {
-      setNotify(false);
+      chooseNotify(false);
       toast("Notifications are blocked", { description: "Allow them for this site in your browser settings, then try again.", tone: "error" });
       return;
     }
-    setNotify(true);
-    toast("We'll notify you", { description: "You can switch tabs; a notification arrives when the plan is written.", tone: "info" });
+    chooseNotify(true);
+    if (permission === "granted") {
+      toast("Notifications are on", { description: "You can switch tabs; one arrives when the plan is written.", tone: "info" });
+    } else {
+      // They closed the browser's question without answering
+      toast("We'll tell you here", { description: "Notifications weren't allowed, so watch for a message on this page.", tone: "info" });
+    }
   };
 
   // Small wins get the green tick for a moment: a copied answer, a saved PDF.
@@ -792,6 +1005,56 @@ function IntelligencePageContent() {
     }
   };
 
+  // ─── Deleting a question with Loopy's answer, or an answer saved without one ───
+  // Gone at once (the pair folds away), and back with a toast if the server says no.
+  const deleteFollowUp = async (turn: ThreadTurn) => {
+    const id = turn.question?.id ?? turn.answer?.id;
+    const before = messagesRef.current;
+    const ids = id ? followUpToDelete(before, id) : null;
+    if (!id || !ids) {
+      toast("Couldn't delete that", { description: "Only your own questions and Loopy's answers to them can be deleted.", tone: "error" });
+      return;
+    }
+    const gone = new Set(ids);
+    ids.forEach((i) => deletedRef.current.add(i));
+    setMessages((prev) => prev.filter((m) => !gone.has(m.id)));
+    // Messages saved before the page opened don't animate in, and now there are fewer of them
+    const shift = baseCount === null ? 0 : before.slice(0, baseCount).filter((m) => gone.has(m.id)).length;
+    if (shift) setBaseCount((b) => (b === null ? b : b - shift));
+    if (onlyHere(id)) return;
+    try {
+      const res = await fetch("/api/intelligence/message/delete", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ sessionId, messageId: id }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(typeof data.error === "string" ? data.error : "Please try again in a moment.");
+    } catch (err) {
+      ids.forEach((i) => deletedRef.current.delete(i));
+      setMessages((prev) => putBack(prev, before, ids));
+      if (shift) setBaseCount((b) => (b === null ? b : b + shift));
+      toast("Couldn't delete that", {
+        description: err instanceof TypeError ? "Check your connection and try again." : err instanceof Error ? err.message : "Please try again in a moment.",
+        tone: "error",
+      });
+    }
+  };
+  /** How many of Loopy's answers go with a question, and a later week that leaves the downloads with them */
+  const deleteInfo = (turn: ThreadTurn): DeleteInfo | null => {
+    const id = turn.question?.id ?? turn.answer?.id;
+    const ids = id ? followUpToDelete(messagesRef.current, id) : null;
+    if (!ids) return null;
+    const answers = messagesRef.current.filter((m) => m.role === "assistant" && ids.includes(m.id));
+    for (const answer of answers) {
+      if (answer.week && answer.week.n > 1) return { answers: answers.length, week: { n: answer.week.n, part: answer.week.days?.length ? "plan" : "scripts" } };
+      // A next week planned in the chat, before weeks came whole
+      const old = weeks.find((w) => w.n > 1 && w.from.includes(answer.id));
+      if (old) return { answers: answers.length, week: { n: old.n, part: "plan" } };
+    }
+    return { answers: answers.length };
+  };
+
   // The file the Download button is making, or just made
   const pdfState: ProgressState = !selected ? "idle" : pdfIndex === selected.index ? "busy" : pdfDoneIndex === selected.index ? "done" : "idle";
 
@@ -827,7 +1090,7 @@ function IntelligencePageContent() {
       : undefined
     : next === -1
       ? `All ${plan.days.length} days of your ${selected.label} are done.`
-      : `${doneDays.filter((d) => d < plan.days.length).length} of ${plan.days.length} days done. Next up on ${dayName(plan.days[next].day)}: ${plan.days[next].title}.`;
+      : `${doneDays.filter((d) => d < plan.days.length).length} of ${plan.days.length} days done. Next up on ${dayLabel(plan.days[next])}: ${plan.days[next].title}.`;
 
   const scripts = selected?.message.scripts ?? [];
   const mindMap =
@@ -846,13 +1109,29 @@ function IntelligencePageContent() {
       baseCount={baseCount}
       latestStreamingId={latestStreamingMsgId}
       isAsking={isAsking && askingFrom === section}
-      busy={isAsking}
+      busy={isAsking || scriptBusy}
       copiedId={copiedId}
       onCopy={copyAnswer}
       onAsk={(q) => handleAsk(q, section)}
       hasScripts={scripts.length > 0}
       onOpenContent={openContent}
       excel={weeks.length > 1 ? { weeks: weeks.length, answerIds: weeks[weeks.length - 1].from, state: excelState, onDownload: downloadExcel } : undefined}
+      onDelete={user ? deleteFollowUp : undefined}
+      deleteInfo={deleteInfo}
+      scriptChange={
+        section === "content"
+          ? {
+              chips: scriptTargets.map((t) => t.label),
+              writingId: scriptWriting,
+              approvingId: scriptApproving,
+              errors: scriptErrors,
+              onAnother: (answerId) => {
+                if (!isAsking && !scriptBusy) void writeScriptOption({ messageId: answerId });
+              },
+              onApprove: approveScript,
+            }
+          : undefined
+      }
     />
   );
 
@@ -907,7 +1186,11 @@ function IntelligencePageContent() {
             pdfDoneIndex={pdfDoneIndex}
             onDownloadPdf={downloadPdf}
             excel={weeks.length ? { weeks: weeks.length, state: excelState, onDownload: downloadExcel } : undefined}
-            onOpenContent={openTool}
+            onOpenContent={(tool, origin) => {
+              // The window opens over the tools' own tab, so closing it lands on their cards
+              switchTab("post");
+              openTool(tool, origin);
+            }}
             contentReady={isReady}
             onOpenMindMap={(index) => {
               const ref = strategies.find((s) => s.index === index);
@@ -1080,6 +1363,11 @@ function IntelligencePageContent() {
                     weeks={weeks.length}
                     onPdf={() => downloadPdf(selected.index)}
                     onExcel={downloadExcel}
+                    sheetUrl={
+                      status.googleSheets
+                        ? `/api/intelligence/sheet?${new URLSearchParams({ session: sessionId, strategy: selected.message.id })}`
+                        : undefined
+                    }
                   />
                 ) : (
                   // An older strategy without days has nothing to put in a table
@@ -1141,14 +1429,11 @@ function IntelligencePageContent() {
                       onWriteScripts={() => writeScripts(selected.message.id)}
                       focus={contentFocus}
                       onAskAbout={askAbout}
-                      onOpenTool={openTool}
-                      preview={loadedPreview ?? status.contentPreview}
                       onOpenDay={openDay}
                       onWriteCaptions={() => writeCaptions(selected.message.id)}
                       onLoadHooks={(scriptId) => loadHooks(selected.message.id, scriptId)}
                       onUseHook={(scriptId, index) => chooseHook(selected.message.id, scriptId, index)}
                       onSetStatus={(scriptId, status) => setScriptStatus(selected.message.id, scriptId, status)}
-                      onScoreProfile={(text, images) => scoreProfile(selected.message.id, text, images)}
                     >
                       {thread("content")}
                     </ContentTab>
@@ -1162,6 +1447,22 @@ function IntelligencePageContent() {
                   ) : (
                     <p className="py-16 text-center text-[15px] text-soft">The mind map comes once your strategy is written.</p>
                   ))}
+
+                {tab === "post" && (
+                  <PostTab
+                    key={selected?.message.id}
+                    preview={loadedPreview ?? status.contentPreview}
+                    onOpenTool={openTool}
+                    profile={
+                      selected
+                        ? {
+                            score: selected.message.profileScore,
+                            onScore: (text, images, username) => scoreProfile(selected.message.id, text, images, username),
+                          }
+                        : undefined
+                    }
+                  />
+                )}
 
                 {tab === "research" && (
                   <>
@@ -1216,7 +1517,7 @@ function IntelligencePageContent() {
           <PlanReady
             show={planReady}
             title={`Your plan for ${companyName} is ready`}
-            detail={firstDay ? `Day 1: ${firstDay.task}` : undefined}
+            detail={firstDay ? `Day 1${firstDay.date ? `, ${dayLabel(firstDay)}` : ""}: ${firstDay.task}` : undefined}
             onDone={hidePlanReady}
           />
           <AnimatePresence initial={false}>

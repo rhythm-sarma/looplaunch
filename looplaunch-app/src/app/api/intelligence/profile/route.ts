@@ -3,10 +3,13 @@
  *   sessionId, messageId   the analysis and its strategy answer
  *   text                   optional: handle, name, bio, link, highlights, typed or pasted
  *   images                 optional: up to 2 screenshots of the profile (PNG, JPEG, WebP, HEIC)
+ *   username               optional: the handle read off the screenshot (./read) and confirmed on the
+ *                          "Is this you?" card; its public profile (kept 15 minutes) is scored too
  *
  * The Content tab's Instagram profile score: Loopy scores the profile out of 100 on 12 parts and
  * rewrites the ones that lose points (src/lib/intelligence/instagram.ts). One AI call, about
- * ₹0.5. The screenshots are read and dropped; only the score is saved, on the strategy answer.
+ * ₹0.5. The screenshots are read and dropped; only the score is saved, on the strategy answer,
+ * with whose profile it is (the confirmed handle, or the one Loopy read off the screenshot).
  *
  * When Google's AI is slow, POST answers 202 { pending: true, run } after a minute and the scoring
  * goes on. The page then waits for it with GET /api/intelligence/profile?run=<run>.
@@ -20,9 +23,13 @@ import { canUseSession } from "@/lib/auth/session-access";
 import { getSignedInClaims } from "@/lib/auth/supabase-server";
 import { rejectIfNoAccess } from "@/lib/auth/team-guard";
 import { cleanProfileScore } from "@/lib/intelligence/instagram";
+import { findInstagramProfile } from "@/lib/intelligence/instagram-lookup";
+import { handleFrom, inlineImage, normaliseHandle, profileAsText, type InstagramProfile } from "@/lib/intelligence/instagram-profile";
 import { AI_BUSY, settleWithin } from "@/lib/intelligence/still-writing";
 import { getSession, updateMessage } from "@/lib/intelligence/store";
+import type { ScoredProfile } from "@/lib/intelligence/types";
 import { rejectIfTooMany } from "@/lib/security/rate-limit";
+import { readForm } from "@/lib/security/request-body";
 
 const MAX_IMAGES = 2;
 /** The page shrinks screenshots before sending them; this only stops something unreasonable. */
@@ -66,13 +73,14 @@ export async function POST(request: Request) {
   const claims = await getSignedInClaims();
   if (!claims) return NextResponse.json({ error: "Log in to score your profile.", loginRequired: true }, { status: 401 });
 
+  const maxBytes = MAX_IMAGES * MAX_IMAGE_BYTES + 256 * 1024;
   const declared = Number(request.headers.get("content-length") || 0);
-  if (declared > MAX_IMAGES * MAX_IMAGE_BYTES + 256 * 1024) {
+  if (declared > maxBytes) {
     return NextResponse.json({ error: "Those screenshots are too large. Try smaller ones." }, { status: 413 });
   }
   let form: FormData;
   try {
-    form = await request.formData();
+    form = await readForm(request, maxBytes);
   } catch {
     return NextResponse.json({ error: "The upload didn't come through. Please try again." }, { status: 400 });
   }
@@ -93,12 +101,25 @@ export async function POST(request: Request) {
     if (!IMAGE_TYPES.has(f.type)) return NextResponse.json({ error: "Screenshots need to be PNG, JPEG, WebP or HEIC images." }, { status: 415 });
     if (f.size > MAX_IMAGE_BYTES) return NextResponse.json({ error: "One of the screenshots is too large. Try a smaller one." }, { status: 413 });
   }
-  if (!files.length && text.length < 10) {
-    return NextResponse.json({ error: "Add a screenshot of your profile, or paste your name and bio." }, { status: 400 });
+  const typed = form.get("username");
+  const handle = typeof typed === "string" && typed ? normaliseHandle(typed) : null;
+  if (typed && !handle) return NextResponse.json({ error: "That doesn't look like an Instagram username." }, { status: 400 });
+  if (!files.length && text.length < 10 && !handle) {
+    return NextResponse.json({ error: "Add your username or a screenshot of your profile." }, { status: 400 });
   }
 
   const limited = rejectIfTooMany(request, "plan", claims.userId);
   if (limited) return limited;
+
+  // The profile they confirmed: normally still remembered from ./read a moment ago. When Instagram
+  // wouldn't show it, they said yes to what their screenshot showed: score the screenshot alone.
+  // No Google step here: ./read already had its one try.
+  let crawled: InstagramProfile | undefined;
+  if (handle) {
+    const found = await findInstagramProfile(handle, { mayUseGoogle: () => false });
+    if (found.ok) crawled = found.profile;
+    else if (!files.length) return NextResponse.json({ error: found.message, reason: found.reason }, { status: found.reason === "notFound" ? 404 : 503 });
+  }
 
   const images = await Promise.all(files.map(async (f) => ({ mimeType: f.type, data: Buffer.from(await f.arrayBuffer()).toString("base64") })));
   const score = async (): Promise<Outcome> => {
@@ -108,14 +129,20 @@ export async function POST(request: Request) {
         market: session.marketIntelligence?.research?.market,
         text,
         images,
+        crawled: crawled && profileAsText(crawled),
+        photo: inlineImage(crawled?.picture),
       });
       const profileScore = cleanProfileScore(raw);
       if (!profileScore) {
         return {
           status: 422,
-          body: { error: "Loopy couldn't see enough of your profile to score it. Add a screenshot of the top of your profile, or paste your bio." },
+          body: { error: "Loopy couldn't see enough of your profile to score it. Add a screenshot of the top of your profile." },
         };
       }
+      const profile: ScoredProfile = crawled
+        ? { username: crawled.username, fullName: crawled.fullName, picture: crawled.picture, from: "instagram" }
+        : { username: handle ?? handleFrom((raw as { username?: unknown } | null)?.username), from: files.length ? "screenshot" : "text" };
+      profileScore.profile = profile;
       await updateMessage(session.id, strategy.id, { profileScore });
       return { status: 200, body: { profileScore } };
     } catch (error) {

@@ -17,6 +17,7 @@ import { useAuthUser } from "@/lib/auth/use-auth-user";
 import type { ContentTool } from "@/lib/intelligence/types";
 import { originOf, type Origin } from "./workspace/ToolCards";
 import { DEFAULT_PLAN_HOUR, PLAN_SEND_HOURS, hourLabel, type PlanEmailData } from "@/lib/plan-email/plan";
+import { localYmd, longDate, shortDayDate } from "@/lib/intelligence/start-date";
 import { toast } from "@/lib/toast";
 import { SIDEBAR_WIDTH, WIDE_QUERY, useIsWide, useMenuDocked } from "./menu-docked";
 
@@ -42,7 +43,7 @@ interface AnalysisMenuProps {
   onOpenMindMap: (index: number) => void;
   /** Signed out: show the page's login prompt */
   onNeedLogin: () => void;
-  /** Opens the content tools window at one tool */
+  /** Opens the More for your posts tab with the content tools window over it, at one tool */
   onOpenContent: (tool: ContentTool, origin?: Origin) => void;
   /** The analysis is finished, so the content tools can run */
   contentReady: boolean;
@@ -241,10 +242,20 @@ export function AnalysisMenu({
       setEmailOpen(false);
       setJustStarted(true);
       window.setTimeout(() => setJustStarted(false), 2600);
-      toast("Day 1 is in your inbox", {
-        description: `Check ${profile?.email ?? "your email"}. Day 2 arrives tomorrow at ${hourLabel(sendHour)}.`,
-        tone: "success",
-      });
+      // A plan with dates sends each day's step on its day: nothing yet if it starts later, and
+      // today's step (not day 1) if it started days ago.
+      const sub = json.subscription;
+      if (sub.sentSteps === 0) {
+        toast("Daily emails are on", {
+          description: `Day 1 arrives${sub.nextOn ? ` on ${longDate(sub.nextOn)}` : ""} at ${hourLabel(sendHour)}, at ${profile?.email ?? "your email"}.`,
+          tone: "success",
+        });
+      } else {
+        toast(`Day ${sub.sentSteps} is in your inbox`, {
+          description: `Check ${profile?.email ?? "your email"}. ${sub.status === "done" ? "That was the last day of this plan." : `Day ${sub.sentSteps + 1} arrives tomorrow at ${hourLabel(sendHour)}.`}`,
+          tone: "success",
+        });
+      }
     } catch {
       takeBack("Check your connection and try again.");
     } finally {
@@ -279,7 +290,9 @@ export function AnalysisMenu({
     if (!plan.available) return "Coming soon.";
     if (busy === "start") return "Loopy is writing your day 1 email. It takes a moment.";
     if (onThisPlan && subscription?.status === "active")
-      return `Day ${subscription.sentSteps + 1} of ${subscription.totalSteps} arrives at ${hourLabel(subscription.sendHour)}.`;
+      return `Day ${subscription.sentSteps + 1} of ${subscription.totalSteps} arrives ${
+        subscription.nextOn && subscription.nextOn > localYmd() ? `on ${shortDayDate(subscription.nextOn)} ` : ""
+      }at ${hourLabel(subscription.sendHour)}.`;
     if (onThisPlan && subscription?.status === "done") return `All ${subscription.totalSteps} days sent. Start again?`;
     if (subscription?.status === "active") return `On for ${subscription.company}. Switch to this plan?`;
     // The title says what it does; a line here would only repeat it.
@@ -404,7 +417,7 @@ export function AnalysisMenu({
                 <div className="mx-3 mb-2 mt-1 rounded-lg bg-tile border border-hair p-3.5">
                   <p className="text-[13px] leading-relaxed text-soft">
                     Every morning for 7 days: that day&apos;s step with exactly how to do it, sent to{" "}
-                    <span className="text-ink break-all">{profile?.email}</span>. Day 1 arrives right away.
+                    <span className="text-ink break-all">{profile?.email}</span>. The first one arrives right away, or on day 1 if your plan starts later.
                   </p>
                   <label htmlFor={`plan-email-hour-${sidebarShown ? "side" : "drawer"}`} className="block mt-3 mb-1.5 text-[13px] font-medium text-body">
                     Send it at
@@ -455,7 +468,8 @@ export function AnalysisMenu({
           </button>
         </motion.div>
 
-        {/* Content tools: one row; the window has a tab for each (best time, videos, news, keywords) */}
+        {/* Content tools: one row, named after the tab they live on since 2026-12-23. It opens that tab
+            with the tools' window over it (a tab in the window for each: best time, news, keywords). */}
         <motion.div variants={ROW}>
           <button
             type="button"
@@ -469,7 +483,7 @@ export function AnalysisMenu({
             className={ITEM}
           >
             <LayoutGrid className={`${ICON} ${NUDGE.tools}`} aria-hidden="true" />
-            <ItemText title="Content tools" detail={Boolean(user) && !contentReady ? "Once your analysis is ready." : undefined} muted={Boolean(user) && !contentReady} />
+            <ItemText title="More for your posts" detail={Boolean(user) && !contentReady ? "Once your analysis is ready." : undefined} muted={Boolean(user) && !contentReady} />
           </button>
         </motion.div>
 

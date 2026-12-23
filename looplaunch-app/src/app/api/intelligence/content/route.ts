@@ -1,10 +1,11 @@
 /**
  * GET /api/intelligence/content?sessionId=…
  *
- * The ☰ menu's content tools (best time to post, reference videos, news hooks, caption
- * keywords) for one analysis. New analyses collect them while they're made; older ones
- * collect them here the first time the tools open (6 SerpApi searches and one Gemini call),
- * and save them, so every later open is free.
+ * The ☰ menu's content tools (best time to post, news hooks, caption keywords) for one
+ * analysis. New analyses collect them while they're made; older ones collect them here the
+ * first time the tools open (5 SerpApi searches and one Gemini call), and save them, so every
+ * later open is free. Older saved results may also hold YouTube videos; they're sent as they
+ * are and nothing shows them.
  */
 
 import { NextResponse } from "next/server";
@@ -41,7 +42,7 @@ async function save(sessionId: string, content: ContentIntel) {
   if (fresh?.marketIntelligence) await updateSession(sessionId, { marketIntelligence: { ...fresh.marketIntelligence, contentIntel: content } });
 }
 
-const hasAnything = (c: ContentIntel) => Boolean(c.bestTime || c.videos.length || c.news.length || c.keywords.length);
+const hasAnything = (c: ContentIntel) => Boolean(c.bestTime || c.news.length || c.keywords.length);
 
 export async function GET(request: Request) {
   const denied = await rejectIfNoAccess();

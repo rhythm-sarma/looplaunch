@@ -18,11 +18,6 @@ const INTEL: ContentIntel = {
     hours: Array.from({ length: 24 }, (_, h) => h),
     bestWindow: { start: 18, end: 21 },
   },
-  videos: [
-    { title: "A", link: "https://y/1", thumbnail: "https://i/1.jpg", isShort: true },
-    { title: "B", link: "https://y/2", isShort: false },
-    { title: "C", link: "https://y/3", thumbnail: "https://i/3.jpg", isShort: false },
-  ],
   news: [
     { title: "Upcycling takes off", link: "https://n/1", source: "Mint", hook: "Loopy's idea" },
     { title: "Second", link: "https://n/2" },
@@ -38,19 +33,25 @@ describe("The Content cards' previews", () => {
     const p = contentPreviewOf(INTEL)!;
     assert.deepEqual(p.time?.window, { start: 18, end: 21 });
     assert.equal(p.time?.hours?.length, 24);
-    assert.deepEqual(p.videos, { count: 3, thumbnails: ["https://i/1.jpg", "https://i/3.jpg"] });
     assert.deepEqual(p.news, { title: "Upcycling takes off", source: "Mint", count: 2 });
     assert.deepEqual(p.keywords, { count: 2, top: ["upcycled denim", "patchwork jacket"] });
   });
 
   test("nothing saved yet, or only some of it", () => {
     assert.equal(contentPreviewOf(undefined), undefined);
-    const bare = contentPreviewOf({ ...INTEL, bestTime: undefined, videos: [], news: [], keywords: [] })!;
+    const bare = contentPreviewOf({ ...INTEL, bestTime: undefined, news: [], keywords: [] })!;
     assert.equal(bare.time, undefined);
     assert.equal(bare.news, undefined);
-    assert.equal(bare.videos.count, 0);
+    assert.equal(bare.keywords.count, 0);
     const noHours = contentPreviewOf({ ...INTEL, bestTime: { ...INTEL.bestTime!, bestWindow: undefined } })!;
     assert.equal(noHours.time?.hours, undefined, "no best hours, so the months show instead");
+  });
+
+  test("an older analysis that saved YouTube videos still previews, without them", () => {
+    const older = { ...INTEL, videos: [{ title: "A", link: "https://y/1", thumbnail: "https://i/1.jpg", isShort: true }] } as ContentIntel;
+    const p = contentPreviewOf(older)!;
+    assert.equal("videos" in p, false);
+    assert.deepEqual(p.news, { title: "Upcycling takes off", source: "Mint", count: 2 });
   });
 
   test("hours read as people say them, and a window may pass midnight", () => {

@@ -6,6 +6,7 @@
 import { sharedCache } from "@/lib/cache/shared-cache";
 import { getSupabase } from "@/lib/db/supabase";
 import { safeTimeZone } from "@/lib/calendar/agenda";
+import { isYmd } from "@/lib/intelligence/start-date";
 import { DEFAULT_PLAN_HOUR, cleanGuide, type DayGuide, type PlanEmailStatus } from "./plan";
 
 const TABLE = "plan_emails";
@@ -30,6 +31,8 @@ export interface StoredPlanEmail {
   steps: string[];
   /** How to do each step (same order as steps); null where there isn't one yet */
   guides: (DayGuide | null)[];
+  /** Each step's real date, for a plan whose founder chose when to start; empty for the others */
+  dates: (string | null)[];
   /** Index of the next step to send */
   nextStep: number;
   timeZone: string;
@@ -39,25 +42,30 @@ export interface StoredPlanEmail {
 }
 
 /**
- * The steps column: one item per day, { text, guide } since the day guides, or just the text
- * for plans started before them.
+ * The steps column: one item per day, { text, guide } since the day guides (plus `date` since
+ * 2026-12-22, for a plan with a start date), or just the text for plans started before them.
  */
-function readSteps(value: unknown): { steps: string[]; guides: (DayGuide | null)[] } {
+function readSteps(value: unknown): { steps: string[]; guides: (DayGuide | null)[]; dates: (string | null)[] } {
   const steps: string[] = [];
   const guides: (DayGuide | null)[] = [];
+  const dates: (string | null)[] = [];
   for (const item of Array.isArray(value) ? value : []) {
     if (typeof item === "string") {
       steps.push(item);
       guides.push(null);
+      dates.push(null);
     } else if (item && typeof item === "object" && typeof (item as { text?: unknown }).text === "string") {
+      const date = (item as { date?: unknown }).date;
       steps.push((item as { text: string }).text);
       guides.push(cleanGuide((item as { guide?: unknown }).guide));
+      dates.push(isYmd(date) ? date : null);
     }
   }
-  return { steps, guides };
+  return { steps, guides, dates: dates.some(Boolean) ? dates : [] };
 }
 
-const writeSteps = (steps: string[], guides?: (DayGuide | null)[]) => steps.map((text, i) => ({ text, guide: guides?.[i] ?? null }));
+const writeSteps = (steps: string[], guides?: (DayGuide | null)[], dates?: (string | null)[]) =>
+  steps.map((text, i) => ({ text, guide: guides?.[i] ?? null, ...(dates?.[i] ? { date: dates[i] } : {}) }));
 
 function toStored(row: Row): StoredPlanEmail {
   return {
@@ -82,6 +90,7 @@ export function toStatus(stored: StoredPlanEmail): PlanEmailStatus {
     sendHour: stored.sendHour,
     timeZone: stored.timeZone,
     status: stored.status,
+    ...(stored.dates[stored.nextStep] ? { nextOn: stored.dates[stored.nextStep]! } : {}),
   };
 }
 
@@ -128,13 +137,15 @@ async function readPlanEmail(userId: string): Promise<StoredPlanEmail | null | u
   return data ? toStored(data as Row) : null;
 }
 
-/** Start (or restart, from another analysis) one person's plan emails at step 1. */
+/** Start (or restart, from another analysis) one person's plan emails at step 1 (or the first step from today, for a plan with dates). */
 export async function savePlanEmail(input: {
   userId: string;
   sessionId: string;
   company: string;
   steps: string[];
   guides?: (DayGuide | null)[] | null;
+  dates?: string[];
+  nextStep?: number;
   timeZone: string;
   sendHour: number;
 }): Promise<StoredPlanEmail | null> {
@@ -148,8 +159,8 @@ export async function savePlanEmail(input: {
           user_id: input.userId,
           session_id: input.sessionId,
           company: input.company,
-          steps: writeSteps(input.steps, input.guides ?? undefined),
-          next_step: 0,
+          steps: writeSteps(input.steps, input.guides ?? undefined, input.dates),
+          next_step: input.nextStep ?? 0,
           time_zone: input.timeZone,
           send_hour: input.sendHour,
           status: "active",
@@ -168,13 +179,13 @@ export async function savePlanEmail(input: {
 }
 
 /** Day guides written after the plan started. Only lands if it's still the same plan. */
-export async function saveGuides(userId: string, sessionId: string, steps: string[], guides: (DayGuide | null)[]) {
+export async function saveGuides(userId: string, sessionId: string, steps: string[], guides: (DayGuide | null)[], dates?: (string | null)[]) {
   const db = getSupabase();
   if (!db) return;
   const { error } = await changing([userId], () =>
     db
       .from(TABLE)
-      .update({ steps: writeSteps(steps, guides), updated_at: new Date().toISOString() })
+      .update({ steps: writeSteps(steps, guides, dates), updated_at: new Date().toISOString() })
       .eq("user_id", userId)
       .eq("session_id", sessionId)
   );

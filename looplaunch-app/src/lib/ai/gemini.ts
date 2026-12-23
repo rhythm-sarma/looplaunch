@@ -30,6 +30,7 @@ import type { QueryAnalysis } from "./query-classifier";
 import { buildResearchBrief } from "./research-brief";
 import { stripDashes } from "../intelligence/humanize";
 import { CAPTION_RULES, HOOK_FORMULAS, PROFILE_PARTS } from "../intelligence/instagram";
+import type { OptionBrief } from "../intelligence/script-change";
 import { modelWithFallback } from "./model-fallback";
 
 // ──────────────────────────────────────────────
@@ -779,6 +780,8 @@ export interface VideoScriptsInput {
     /** The week has no plan yet, so write its days too; `days` are then the weeks before it */
     planWeek: boolean;
     have: Array<{ title: string; hook: string }>;
+    /** Its seven days, for a founder who chose when to start: "Tuesday 29 December to Monday 4 January" (else Monday to Sunday) */
+    span?: string;
   };
 }
 
@@ -824,7 +827,7 @@ Keep every one of those videos as the first scripts: the same idea, title, hook,
     input.next
       ? `${
           input.next.planWeek
-            ? `Write the plan for week ${input.next.week}, the 7 days after those, as "days": exactly 7, Monday to Sunday, one thing to do a day. Carry on from what they did: use what it built, go a step further towards the same goal and number, and never repeat a day. For each:
+            ? `Write the plan for week ${input.next.week}, the 7 days after those, as "days": exactly 7, ${input.next.span ?? "Monday to Sunday"}, one thing to do a day. Carry on from what they did: use what it built, go a step further towards the same goal and number, and never repeat a day. For each:
 - "title": 2 to 5 words, for a small calendar cell, like "Call five past buyers".
 - "task": what to do that day, one or two sentences, specific to this business, in the same voice as the days above.
 - "minutes": a whole number, how long it takes a founder.
@@ -863,6 +866,79 @@ ${VOICE_RULES}
 Reply with JSON only: {${input.next?.planWeek ? '"days": [{"title": "...", "task": "...", "minutes": 45, "steps": ["..."], "why": "..."}], ' : ""}"scripts": [{"length": "About 25 seconds", "title": "...", "hook": "...", "openingShot": "...", "say": "...", "film": "...", "onScreenText": "...", "cta": "...", "day": 2, "caption": {"firstLine": "...", "body": "...", "ask": "...", "hashtags": ["#..."], "searchTerms": ["..."]}}]}`;
 
   const raw = await withRetry("writeVideoScripts", async () => {
+    const result = await model.generateContent(prompt);
+    return parseJsonResponse<Record<string, unknown>>(result.response.text());
+  });
+  return undash(raw);
+}
+
+export interface ScriptOptionInput {
+  company: BusinessBrief;
+  market?: ResearchMarket;
+  strategy: string;
+  /** What the founder wants in 30 days (the new analysis's last question) */
+  goal?: string;
+  /** What Loopy knows about the day and the scripts around it (script-change.ts optionBrief) */
+  brief: OptionBrief;
+}
+
+/**
+ * "Change Tuesday's script": one new Reel script for that day, different from the one it replaces
+ * and from any offered before, with the day's entry in "Your 7 days" rewritten to match. One call
+ * per option; cleanScriptOption checks it. Throws if the model is unavailable.
+ */
+export async function writeScriptOption(input: ScriptOptionInput): Promise<unknown> {
+  const model = getJsonModel(3000, 0.8);
+  if (!model) throw new Error("GEMINI_API_KEY not configured");
+  const { brief } = input;
+  const listed = (items: { title: string; hook: string }[]) => items.map((s) => `- "${s.title}". Hook: ${s.hook}`).join("\n");
+
+  const prompt = `You are Loopy, the virtual CMO inside Loop Launch. The founder is following the strategy below and wants a different video for ${brief.day.label}${brief.week > 1 ? ` (week ${brief.week} of the plan)` : ""}. Write one new ready-to-film script they can shoot today on a phone, with no crew.
+
+Every video is an Instagram Reel. Never name YouTube Shorts or TikTok in anything you write.
+
+${aboutBusiness(input.company)}
+
+${marketBrief(input.market)}${input.goal ? `What they want in the next 30 days: ${input.goal}.\n\n` : ""}The strategy:
+<<<
+${input.strategy.slice(0, 12000)}
+>>>
+
+${brief.day.label} in the plan now: ${brief.day.title}. ${brief.day.task}
+The week's other days:
+${brief.otherDays.map((d) => `- ${d.label} (${d.title}): ${d.task}`).join("\n")}
+
+The script they want to replace:
+- "${brief.current.title}". Hook: ${brief.current.hook}
+${brief.avoid.length ? `\nOther scripts already offered for this day, which they didn't pick:\n${listed(brief.avoid)}\n` : ""}${brief.otherScripts.length ? `\nTheir other videos this week:\n${listed(brief.otherScripts)}\n` : ""}
+Write a new script with a different idea and a different hook from every script above: another angle, proof, product or buyer question, for the same goal. Keep it right for this day of the plan.
+The script:
+- "length": like "About 25 seconds" (15 to 45 seconds).
+- "title": what the video is, under 9 words.
+- "hook": the exact first words said or shown in the first 3 seconds, in quotes, written to stop the scroll for this buyer.
+- "openingShot": what's on screen in those 3 seconds, one sentence.
+- "say": the full spoken words, start to end, in the brand's voice; 40 to 110 words.
+- "film": the shots to record, in order, one short line each, separated by line breaks.
+- "onScreenText": the words on screen for people watching with the sound off, under 8 words.
+- "cta": how to get viewers from the video to buying or messaging, one sentence that names a real place from the strategy or the business details (a link in bio, DMs, WhatsApp, the website).
+- "caption": the Instagram caption to post it with, as an object:
+${CAPTION_RULES.replace(/^/gm, "  ")}
+${
+    brief.withDay
+      ? `
+Then rewrite ${brief.day.label}'s entry in the plan so it matches the new video, as "day":
+- "title": 2 to 5 words, for a small calendar cell, like "Film the unboxing Reel".
+- "task": what to do that day, one or two sentences, specific to this business, in the same voice as the other days.
+- "steps": 3 or 4 steps in order, each starting with a verb.
+- "why": one sentence on why the day matters.
+`
+      : ""
+  }
+${VOICE_RULES}
+
+Reply with JSON only: {"script": {"length": "About 25 seconds", "title": "...", "hook": "...", "openingShot": "...", "say": "...", "film": "...", "onScreenText": "...", "cta": "...", "caption": {"firstLine": "...", "body": "...", "ask": "...", "hashtags": ["#..."], "searchTerms": ["..."]}}${brief.withDay ? ', "day": {"title": "...", "task": "...", "steps": ["..."], "why": "..."}' : ""}}`;
+
+  const raw = await withRetry("writeScriptOption", async () => {
     const result = await model.generateContent(prompt);
     return parseJsonResponse<Record<string, unknown>>(result.response.text());
   });
@@ -933,10 +1009,11 @@ The video: "${input.script.title}"
 Its opening now: ${input.script.hook} (on screen: "${input.script.onScreenText}"; the shot: ${input.script.openingShot})
 What it says: ${input.script.say.slice(0, 700)}
 
-Hook formulas (the shape of the line, then what it's good for):
-${HOOK_FORMULAS.map((f, i) => `${i + 1}. ${f.name} (${f.use})`).join("\n")}
+Hook formulas (its kind in brackets, the shape of the line, then what it's good for):
+${HOOK_FORMULAS.map((f, i) => `${i + 1}. [${f.type}] ${f.name} (${f.use})`).join("\n")}
 
 Write 5 new openings for this video, each on a different formula that suits it. For each:
+- "type": the formula's kind, the word in brackets above.
 - "formula": the formula's shape, as written above.
 - "hook": the exact first words said, under 15 words, specific to this business. Only use numbers, prices, results or years the video or business details support.
 - "onScreenText": the words on screen in the first second, under 7 words, not a copy of the spoken line.
@@ -944,7 +1021,7 @@ Write 5 new openings for this video, each on a different formula that suits it. 
 
 ${VOICE_RULES}
 
-Reply with JSON only: {"hooks": [{"formula": "...", "hook": "...", "onScreenText": "...", "why": "..."}]}`;
+Reply with JSON only: {"hooks": [{"type": "...", "formula": "...", "hook": "...", "onScreenText": "...", "why": "..."}]}`;
 
   const raw = await withRetry("writeHookOptions", async () => {
     const result = await model.generateContent(prompt);
@@ -960,6 +1037,10 @@ export interface ProfileScoreInput {
   text?: string;
   /** Screenshots of the profile, already checked (type and size) */
   images: Array<{ mimeType: string; data: string }>;
+  /** Their public profile as read from Instagram (instagram-profile.ts profileAsText), when they typed their username */
+  crawled?: string;
+  /** Its 150 px profile photo, sent after any screenshots */
+  photo?: { mimeType: string; data: string };
 }
 
 /**
@@ -977,21 +1058,47 @@ ${aboutBusiness(input.company)}
 ${marketBrief(input.market)}
 ${input.images.length ? `The attached ${input.images.length === 1 ? "image is a screenshot" : "images are screenshots"} of their profile.` : "No screenshot was given."}
 ${input.text?.trim() ? `What they typed about their profile:\n<<<\n${input.text.trim().slice(0, 2000)}\n>>>` : ""}
+${input.crawled ? `Their public profile, read from Instagram just now (this doesn't show the link, highlights, pinned posts, grid, stories or recent activity):\n<<<\n${input.crawled.slice(0, 1500)}\n>>>` : ""}
+${input.photo ? "The last attached image is their profile photo, as Instagram shows it (150 px)." : ""}
 
 Score each part honestly. A generous score helps nobody: most first profiles land in the 30s and 40s. If a part can't be seen in what you were given, set its score to null and say what's missing; never guess.
 ${PROFILE_PARTS.map((p) => `- "${p.id}" (${p.name}, out of ${p.max}): full marks when ${p.full.charAt(0).toLowerCase()}${p.full.slice(1)}`).join("\n")}
 
 Then write:
+- "username": the Instagram handle shown in the screenshot or written above, without the @, exactly as written; null if none can be read. Never make one up from the business name.
 - "fixes": the three changes worth the most points, most points first, each one sentence that says exactly what to change.
 - "rewrites": {"nameField": a new name field, 30 characters at most; "bio": a new bio, 150 characters at most, specific to this business; "highlights": four to six highlight names; "pinned": three posts to pin, one line each saying what each one shows}.
 
 ${VOICE_RULES} Don't invent followers, results or reviews.
 
-Reply with JSON only: {"parts": [{"id": "name_field", "score": 6, "note": "..."}], "fixes": ["..."], "rewrites": {"nameField": "...", "bio": "...", "highlights": ["..."], "pinned": ["..."]}}`;
+Reply with JSON only: {"username": "...", "parts": [{"id": "name_field", "score": 6, "note": "..."}], "fixes": ["..."], "rewrites": {"nameField": "...", "bio": "...", "highlights": ["..."], "pinned": ["..."]}}`;
 
+  const images = input.photo ? [...input.images, input.photo] : input.images;
   const raw = await withRetry("scoreInstagramProfile", async () => {
-    const result = await model.generateContent([prompt, ...input.images.map((img) => ({ inlineData: { mimeType: img.mimeType, data: img.data } }))]);
+    const result = await model.generateContent([prompt, ...images.map((img) => ({ inlineData: { mimeType: img.mimeType, data: img.data } }))]);
     return parseJsonResponse<Record<string, unknown>>(result.response.text());
   });
   return undash(raw);
+}
+
+/**
+ * Reads the account's @username (and display name, if shown) off profile screenshots, before
+ * anything is scored, so the page can find that profile and ask "Is this you?". A tiny call: the
+ * page sends the top of the screenshots as one image, and the answer is a few words. No scoring.
+ * instagram-profile.ts cleanHandleRead checks the answer.
+ */
+export async function readInstagramHandle(images: Array<{ mimeType: string; data: string }>): Promise<unknown> {
+  const model = getJsonModel(100, 0);
+  if (!model) throw new Error("GEMINI_API_KEY not configured");
+
+  const prompt = `The attached ${images.length === 1 ? "image shows" : "images show"} the top of an Instagram profile, from screenshots. Read:
+- "username": the profile's own username, exactly as written, without the @. On a phone it's at the very top of the screen; on a computer it's beside the profile photo. Ignore every other account (in comments, tags, "Followed by", suggestions). null if it can't be read clearly; never guess one from the name.
+- "name": the profile's display name (the bold name above the bio), or null.
+
+Reply with JSON only: {"username": "...", "name": "..."}`;
+
+  return withRetry("readInstagramHandle", async () => {
+    const result = await model.generateContent([prompt, ...images.map((img) => ({ inlineData: { mimeType: img.mimeType, data: img.data } }))]);
+    return parseJsonResponse<Record<string, unknown>>(result.response.text());
+  });
 }

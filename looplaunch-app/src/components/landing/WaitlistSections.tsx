@@ -14,9 +14,9 @@ import "./waitlist-sections.css";
  * The product demo. Paste a video address here (an .mp4/.webm file, or a YouTube/Vimeo embed link)
  * and the "Coming soon" frame becomes the video.
  */
-const DEMO_VIDEO_URL = "/demo/loop-launch-demo.mp4";
+const DEMO_VIDEO_URL = "/demo/loop-launch-demo-nike.mp4";
 /** The still shown before the video plays (an .mp4 only). */
-const DEMO_POSTER = "/demo/loop-launch-demo-poster.jpg";
+const DEMO_POSTER = "/demo/loop-launch-demo-nike-poster.jpg";
 
 /** Delay for the landing page's scroll reveal (landing.css), to stagger a group. */
 const delay = (ms: number) => ({ "--d": `${ms}ms` }) as CSSProperties;

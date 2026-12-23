@@ -1,7 +1,7 @@
 "use client";
 
 import { useIsWide, useMenuDocked } from "@/components/intelligence/menu-docked";
-import { dayName } from "@/lib/intelligence/plan";
+import { dayLabel } from "@/lib/intelligence/plan";
 import type { AnalysisSection, PlanDay } from "@/lib/intelligence/types";
 import { Tour, type TourStep } from "./Tour";
 
@@ -29,8 +29,8 @@ export function PlanTour({ ready, companyName, hasScripts, nextDay, onTab }: Pla
     {
       id: "tabs",
       target: "[data-tour-bar]",
-      title: "Four parts to your plan",
-      text: "Strategy is what to do. Mind map is all of it in one picture. Content is what to film. Research is what I found on Google.",
+      title: "Five parts to your plan",
+      text: "Strategy is what to do. Mind map is all of it in one picture. Content is what to film. More for your posts has tools for posting and your Instagram score. Research is what I found on Google.",
       enter: on("strategy"),
     },
     {
@@ -65,7 +65,7 @@ export function PlanTour({ ready, companyName, hasScripts, nextDay, onTab }: Pla
       id: "ask",
       target: '[data-tour="ask"]',
       title: "Ask me anything",
-      text: "Buyers, prices, competitors or the plan itself. I answer from the research on this business.",
+      text: "Buyers, prices, competitors or the plan itself. I answer from the research on this business. The bin on a question deletes it with my answer.",
       enter: on("strategy"),
     },
     {
@@ -102,19 +102,20 @@ export function PlanTour({ ready, companyName, hasScripts, nextDay, onTab }: Pla
             enter: on("content"),
           },
         ]),
-    {
-      id: "profile",
-      target: '[aria-labelledby="profile-title"]',
-      title: "Your Instagram, scored",
-      text: "Add a screenshot of your profile. I score it out of 100 and rewrite the parts that lose points.",
-      enter: on("content"),
-    },
+    // Their own tab since 2026-12-23, tools first as on the tab. The ids stay: the tour drops a step whose id changes.
     {
       id: "tools",
       target: '[aria-labelledby="tools-title"]',
       title: "More for your posts",
-      text: "The best time to post, videos to learn from, news to post about and the words people search.",
-      enter: on("content"),
+      text: "The best time to post, news to post about and the words people search.",
+      enter: on("post"),
+    },
+    {
+      id: "profile",
+      target: '[aria-labelledby="profile-title"]',
+      title: "Your Instagram, scored",
+      text: "Add a screenshot of your Instagram profile. I check it's you, score it out of 100 and rewrite the parts that lose points.",
+      enter: on("post"),
     },
     {
       id: "research",
@@ -135,7 +136,7 @@ export function PlanTour({ ready, companyName, hasScripts, nextDay, onTab }: Pla
       // Wide screens have room to show the menu open; on a phone it would cover the page
       target: wide ? "#analysis-menu" : '[aria-controls="analysis-menu"]',
       title: "Everything else is in the menu",
-      text: "Your downloads, the content tools, your History and a new analysis.",
+      text: "Your downloads, More for your posts, your History and a new analysis.",
       enter: () => {
         onTab("strategy");
         if (wide) setDocked(true);
@@ -147,7 +148,7 @@ export function PlanTour({ ready, companyName, hasScripts, nextDay, onTab }: Pla
     {
       id: "end",
       target: '[aria-labelledby="week-title"]',
-      title: nextDay ? `Now start with ${dayName(nextDay.day)}` : "That's the tour",
+      title: nextDay ? `Now start with ${dayLabel(nextDay)}` : "That's the tour",
       text: nextDay ? `${nextDay.title}. You can take this tour again from your account menu.` : "You can take it again from your account menu.",
       enter: on("strategy"),
     },

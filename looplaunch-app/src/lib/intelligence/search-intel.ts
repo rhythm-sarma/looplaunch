@@ -31,6 +31,12 @@ function isoDate(value: string | number | undefined): string | undefined {
   return new Date(n < 1e12 ? n * 1000 : n).toISOString();
 }
 
+/** Older analyses saved the AI's and the search tools' names in their notes and score reasons
+ *  ("Gemini's reading…", "The Tavily web search failed…"). People only ever see Loopy and "the web". */
+export function withoutProviders(text: string): string {
+  return text.replace(/\bGemini\b/g, "Loopy").replace(/\b(?:Tavily|SerpApi)\s+/g, "");
+}
+
 function libraryEntry(cr: AdvertiserAdCreative, competitorName: string, competitorDomain: string): AdLibraryEntry {
   return {
     id: cr.id,
@@ -67,7 +73,12 @@ export function buildSearchIntelView(
   // Everything below uses the same (limited) competitor list the sidebar shows.
   const shown = (session.competitorIntelligence || []).slice(0, limits.maxCompetitors);
   // Descriptions are AI-written: em dashes come out (older analyses have them).
-  const competitors = shown.map((c) => ({ ...c, description: stripDashes(c.description), creatives: undefined }));
+  const competitors = shown.map((c) => ({
+    ...c,
+    description: stripDashes(c.description),
+    creatives: undefined,
+    scoreFactors: c.scoreFactors?.map((f) => ({ ...f, basis: withoutProviders(f.basis) })),
+  }));
 
   // Ads: new runs store their classification; older ones are classified here by domain.
   const storedAds: KeywordAdResult[] =
@@ -140,7 +151,7 @@ export function buildSearchIntelView(
     organic: options.locked ? [] : organic,
     shopping: options.locked ? [] : (market?.shoppingResults || []).slice(0, 4),
     counts,
-    limitations: research?.limitations ?? [
+    limitations: research?.limitations?.map(withoutProviders) ?? [
       "This analysis was made with an earlier version of the research. Run a new analysis for competitor-only ads, sources and limits.",
     ],
   };

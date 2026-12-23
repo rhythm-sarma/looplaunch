@@ -20,7 +20,7 @@ export interface OnboardingData {
   stage: string;
   /** Q5: What's your core offer or product in a nutshell? (free text) */
   coreOffer: string;
-  /** Q6: Who buys from you? (multi-select, up to 2) */
+  /** Q6: Who buys from you? (multi-select, pick all that apply; the limit of 2 was lifted on 2026-12-23) */
   audience: string[];
   /** Q7: Where do you sell? (multi-select, pick all that apply) */
   salesChannels: string[];
@@ -30,6 +30,12 @@ export interface OnboardingData {
   thirtyDayGoal: string;
   /** Optional extra: a pitch deck or company PDF, with the text /api/intelligence/deck read from it */
   pitchDeck: PitchDeckUpload | null;
+  /**
+   * "When do you want to start?" (asked on the New analysis page only, 2026-12-22): "" until
+   * answered, "today" (made the founder's own date when the research starts), or a picked
+   * YYYY-MM-DD. Not one of STEPS, so the team's /home flow doesn't ask it.
+   */
+  startDate: string;
 }
 
 export const EMPTY_ONBOARDING: OnboardingData = {
@@ -43,6 +49,7 @@ export const EMPTY_ONBOARDING: OnboardingData = {
   biggestHeadache: "",
   thirtyDayGoal: "",
   pitchDeck: null,
+  startDate: "",
 };
 
 /** An answer as one line of text, for the review list and the brief. */
@@ -200,9 +207,8 @@ export const STEPS: StepConfig[] = [
     number: 6,
     field: "audience",
     heading: "Who buys from you?",
-    subtext: "Pick up to 2. Who's on the receiving end of your offer?",
+    subtext: "Pick all that apply. Who's on the receiving end of your offer?",
     inputType: "multiselect",
-    maxSelections: 2,
   },
   {
     key: "salesChannels",

@@ -60,9 +60,6 @@ export function WaitlistHero() {
         transition={{ duration: 0.7, delay: 0.4, ease: "easeOut" }}
         className="relative z-10 my-auto flex w-full max-w-xl flex-col items-center py-10 text-center"
       >
-        <span className="mb-6 rounded-full border border-white/15 bg-black/40 px-4 py-1.5 text-sm font-medium text-text-secondary backdrop-blur">
-          Loop Launch
-        </span>
         {/* Two centered lines, like the lines below it; scales down on the narrowest phones so
             "Your virtual CMO" stays on one line */}
         <h1 className="text-[clamp(1.75rem,9.2vw,2.25rem)] font-semibold leading-tight tracking-tight sm:text-6xl">

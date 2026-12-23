@@ -35,8 +35,9 @@ CREATE INDEX IF NOT EXISTS idx_framework_chunks_doc_name
 CREATE INDEX IF NOT EXISTS idx_framework_chunks_metadata
   ON framework_chunks USING gin (metadata);
 
--- 6. Disable RLS (queries are made server-side via service_role key)
-ALTER TABLE framework_chunks DISABLE ROW LEVEL SECURITY;
+-- 6. Enable RLS, with no policies: the public key sees nothing. Queries are made server-side with
+-- the service_role key, which isn't affected. Migration 014 locks the search function below too.
+ALTER TABLE framework_chunks ENABLE ROW LEVEL SECURITY;
 
 -- ──────────────────────────────────────────────
 -- 7. Vector similarity search function (RPC)

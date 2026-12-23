@@ -3,10 +3,8 @@
 -- ══════════════════════════════════════════════════════════════
 -- Run this in the Supabase SQL Editor (Dashboard → SQL Editor → New query)
 -- This creates the `sessions` table that replaces the MongoDB sessions collection.
+-- Run again by mistake, it stops at "already exists" and changes nothing.
 -- ══════════════════════════════════════════════════════════════
-
--- Drop table if it exists (safe for first-time setup)
-DROP TABLE IF EXISTS sessions;
 
 -- Main sessions table
 -- Uses JSONB columns for deeply nested intelligence data (SWOT, competitors, etc.)
@@ -36,9 +34,9 @@ CREATE INDEX idx_sessions_status ON sessions (status);
 -- ──────────────────────────────────────────────
 -- Row Level Security (RLS)
 -- ──────────────────────────────────────────────
--- Disabled for now since we use service_role key server-side.
--- Enable RLS and add policies later when adding client-side auth.
-ALTER TABLE sessions DISABLE ROW LEVEL SECURITY;
+-- On, with no policies: the public key sees nothing. The server uses the service_role key,
+-- which isn't affected.
+ALTER TABLE sessions ENABLE ROW LEVEL SECURITY;
 
 -- ──────────────────────────────────────────────
 -- Auto-update `updated_at` on row changes

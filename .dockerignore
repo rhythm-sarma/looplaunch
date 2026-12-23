@@ -1,0 +1,8 @@
+# Never copied into the server image: keys, and things the build makes for itself
+**/.env
+**/.env.*
+!**/.env.example
+**/node_modules
+**/.next
+.git
+.tmp

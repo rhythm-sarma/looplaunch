@@ -16,6 +16,7 @@ import fontkit from "@pdf-lib/fontkit";
 import { downloadFileName } from "./file-name";
 import { isFollowUp, type MindMapData, type MindMapLeaf } from "./mind-map";
 import { dayShort, SCRIPT_FORMAT, scriptDayLabels, STATUS_LABEL, statusOf, statusSummary } from "./plan";
+import { shortDate } from "./start-date";
 import type { ResearchSource, StrategicEvidence, StrategyPlan, VideoScript } from "./types";
 
 export interface AnalysisPdfInput {
@@ -33,7 +34,7 @@ export interface AnalysisPdfInput {
   plan?: StrategyPlan;
   /** The Content tab's scripts */
   scripts?: VideoScript[];
-  /** The days ticked off (0 = Monday) */
+  /** The days ticked off (0 = the plan's first day) */
   doneDays?: number[];
   mindMap: MindMapData;
   createdAt: Date;
@@ -525,6 +526,8 @@ function week(w: PdfWriter, plan: StrategyPlan, scripts: VideoScript[], done: Se
     const top = w.y;
     const isDone = done.has(i);
     w.drawLine(run(dayShort(d.day).toUpperCase(), true), MARGIN_X, top - 11.5, 9, C.purpleDeep);
+    // A plan with a start date: the day's date under its name ("22 Dec")
+    if (d.date) w.drawLine(run(shortDate(d.date)), MARGIN_X, top - 23, 8, C.muted);
     const right = [d.minutes !== undefined ? `${d.minutes} min` : "", isDone ? "Done" : ""].filter(Boolean).join("  ·  ");
     const rightW = right ? w.width(right, isDone, 9) : 0;
     if (right) w.drawLine(run(right, isDone), MARGIN_X + CONTENT_W - rightW, top - 11.5, 9, isDone ? C.purpleDeep : C.muted);

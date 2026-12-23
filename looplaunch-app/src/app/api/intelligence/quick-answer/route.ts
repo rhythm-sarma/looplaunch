@@ -13,6 +13,7 @@ import { canUseSession } from "@/lib/auth/session-access";
 import { getSignedInClaims } from "@/lib/auth/supabase-server";
 import { answerBuyerQuestion } from "@/lib/ai/gemini";
 import { rejectIfTooMany } from "@/lib/security/rate-limit";
+import { readJson } from "@/lib/security/request-body";
 
 export async function POST(request: Request) {
   const denied = await rejectIfNoAccess();
@@ -24,7 +25,7 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "Log in to see the answers.", loginRequired: true }, { status: 401 });
   }
 
-  const body = (await request.json().catch(() => ({}))) as { sessionId?: string; question?: string };
+  const body = (await readJson(request)) as { sessionId?: string; question?: string };
   const question = body.question?.trim();
   if (!body.sessionId || !question) {
     return NextResponse.json({ error: "Missing sessionId or question" }, { status: 400 });

@@ -259,7 +259,7 @@ describe("Limits, failures and honesty", () => {
     const samsung = result.competitors.find((c) => c.domain?.includes("samsung.com"));
     assert.ok(samsung);
     assert.equal(samsung?.score, undefined);
-    assert.ok(result.research.limitations.some((l) => l.includes("Gemini was unavailable")));
+    assert.ok(result.research.limitations.some((l) => l.includes("Loopy was unavailable")));
   });
 
   test("Tavily articles help confirm competitors but are never ads", async () => {

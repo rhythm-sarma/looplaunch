@@ -30,6 +30,7 @@ import { getSession, updateMessage } from "@/lib/intelligence/store";
 import type { ChatMessage, HookOption, IntelligenceSession, PlanDay, StrategyPlan, VideoScript } from "@/lib/intelligence/types";
 import { MIN_PLAN_STEPS } from "@/lib/plan-email/plan";
 import { rejectIfTooMany } from "@/lib/security/rate-limit";
+import { readJson } from "@/lib/security/request-body";
 
 /** What a run wrote; "busy" when Google's AI had no room or didn't answer, null when the answer was no use. */
 type Written<T> = T | "busy" | null;
@@ -71,7 +72,8 @@ async function findStrategy(
   }
   const strategy = session.messages?.find((m) => m.id === body.messageId && m.role === "assistant");
   if (!strategy) return NextResponse.json({ error: "That strategy isn't in this analysis." }, { status: 404 });
-  const days = planDaysFrom(strategy.content);
+  // In the order the strategy's week runs (from the day the founder chose to start, if they did)
+  const days = planDaysFrom(strategy.content, strategy.startDate);
   if (days.length < MIN_PLAN_STEPS) return NextResponse.json({ error: "This answer isn't a day-by-day strategy." }, { status: 422 });
   return { session, strategy, days, userId: claims.userId };
 }
@@ -171,7 +173,7 @@ export async function POST(request: Request) {
   const denied = await rejectIfNoAccess();
   if (denied) return denied;
 
-  const body = (await request.json().catch(() => null)) as { sessionId?: unknown; messageId?: unknown; part?: unknown; scriptId?: unknown; waiting?: unknown } | null;
+  const body = (await readJson(request)) as { sessionId?: unknown; messageId?: unknown; part?: unknown; scriptId?: unknown; waiting?: unknown } | null;
   const part = PARTS.find((p) => p === body?.part);
   if (!part) return NextResponse.json({ error: `part must be one of ${PARTS.join(", ")}` }, { status: 400 });
   const scriptId = typeof body?.scriptId === "string" ? body.scriptId : "";
@@ -223,7 +225,7 @@ export async function PATCH(request: Request) {
   const denied = await rejectIfNoAccess();
   if (denied) return denied;
 
-  const body = (await request.json().catch(() => null)) as {
+  const body = (await readJson(request)) as {
     sessionId?: unknown;
     messageId?: unknown;
     doneDays?: unknown;

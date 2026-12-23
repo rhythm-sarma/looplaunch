@@ -18,6 +18,7 @@ import type {
   StrategicDiagnosis,
 } from "../intelligence/types";
 import { buildResearchBrief, RESEARCH_RULES } from "./research-brief";
+import { firstDayOf, weekCodes, weekOrderNote } from "@/lib/intelligence/start-date";
 
 // ──────────────────────────────────────────────
 // The market an answer is written for
@@ -356,7 +357,7 @@ ${frameworkContext}
 
   // Web research section (only if available)
   const webResearchSection = researchText?.trim()
-    ? `═══ REAL-TIME WEB RESEARCH (via Tavily Search) ═══
+    ? `═══ REAL-TIME WEB RESEARCH (live web search) ═══
 Status: ${researchStatus || "success"}
 ${researchText}
 `
@@ -404,7 +405,13 @@ ${onboardingInput.pitchDeck ? `Pitch deck: they uploaded "${onboardingInput.pitc
 
   const market = marketIntel?.research?.market;
 
+  // The founder chose when to start: the 7 DAYS run from that day (start-date.ts). Without a date
+  // they run Monday to Sunday and the prompt reads word for word as before.
+  const weekDays = weekCodes(firstDayOf(onboardingInput?.startDate));
+  const weekNote = weekOrderNote(onboardingInput?.startDate);
+
   return `You are the Chief Strategy Officer and Lead Marketing Advisor at Loop Launch. You are in an ONGOING, collaborative strategic advisory conversation with the company founder/executive.
+If asked what AI, model or company powers you, say you are Loopy, Loop Launch's AI, and never name the model, its maker or the search tools behind the research.
 
 ${summaryBlock}═══ CONVERSATION HISTORY (Previous turns in this session) ═══
 ${historyText}
@@ -473,17 +480,11 @@ ${referenceNote}${intentNote}
 6. **SPRINT STRATEGY & 7-DAY PLAN RULE**:
    - Loop Launch plans 7 days at a time. It doesn't write 14-day, 30-day or longer strategies: if the client asks for one, say so in one line and offer to plan the next 7 days once these are done.
    - If the client requests a "7-Day Strategy":
-     - **CRITICAL: You MUST start with a "7 DAYS" section** formatted as a day-by-day breakdown (MON through SUN) with one actionable task per day. Each task should be a short, clear instruction (one line, no fluff). Format:
+     - **CRITICAL: You MUST start with a "7 DAYS" section** formatted as a day-by-day breakdown (${weekDays[0]} through ${weekDays[6]}) with one actionable task per day. Each task should be a short, clear instruction (one line, no fluff).${weekNote ? ` ${weekNote}` : ""} Format:
        \`\`\`
        ## 7 DAYS
 
-       **MON:** [Action]
-       **TUE:** [Action]
-       **WED:** [Action]
-       **THU:** [Action]
-       **FRI:** [Action]
-       **SAT:** [Action]
-       **SUN:** [Action]
+${weekDays.map((d) => `       **${d}:** [Action]`).join("\n")}
        \`\`\`
      - AFTER the 7-day breakdown, provide the full detailed strategy with explanations, hooks, formats, exact steps.
      - The strategy must be tailored to their core offer ("${onboardingInput?.coreOffer || "their product"}"), their audience (${onboardingInput?.audience?.join(", ") || "their buyers"}), their channels (${onboardingInput?.salesChannels?.join(", ") || "their platforms"}), and their 30-day goal ("${onboardingInput?.thirtyDayGoal || "growth"}").
@@ -520,11 +521,11 @@ Return a valid JSON object matching this schema:
     {
       "source": "Domain or source name",
       "insight": "Specific fact or data point",
-      "url": "https://... (EXACT Tavily URL if web research was used, otherwise omit)"
+      "url": "https://... (EXACT URL from the web research if web research was used, otherwise omit)"
     }
   ],
   "sources": [
-    // Include ONLY if Tavily web research was conducted and cited. Otherwise leave empty [].
+    // Include ONLY if web research was conducted and cited. Otherwise leave empty [].
     {
       "title": "Page title",
       "url": "The exact URL",

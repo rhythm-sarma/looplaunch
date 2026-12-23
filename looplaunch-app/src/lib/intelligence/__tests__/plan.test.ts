@@ -6,6 +6,7 @@ import {
   cleanPlan,
   cleanScripts,
   conversationTurns,
+  followUpToDelete,
   historyFor,
   isScriptSet,
   mindMapFromPlan,
@@ -13,6 +14,7 @@ import {
   planDaysFrom,
   planFromMarkdown,
   planOf,
+  putBack,
   scriptDayLabels,
   scriptText,
   sectionContextFor,
@@ -25,7 +27,8 @@ import {
   strategyAnswers,
   withStatus,
 } from "../plan";
-import { CONTENT_REDIRECT, isScriptRequest } from "../strategy-chat";
+import { contentWeeks } from "../content-weeks";
+import { CONTENT_REDIRECT, isScriptRequest, strategySuggestions } from "../strategy-chat";
 import type { ChatMessage, VideoScript } from "../types";
 
 // Shaped like a real 7-day strategy (src/lib/ai/prompts.ts asks for this layout).
@@ -273,6 +276,117 @@ describe("Strategies and each tab's questions", () => {
       historyFor(messages, "content").map((m) => m.id),
       [prompt.id, strategy.id, q2.id, a2.id]
     );
+  });
+});
+
+describe("Deleting a question", () => {
+  const prompt = msg("user", sevenDayPrompt("Thread & Tonic"));
+  const strategy = msg("assistant", STRATEGY, { doneDays: [0, 2], scripts: [] });
+  const q1 = msg("user", "Is my price right for these buyers?", { section: "strategy" });
+  const a1 = msg("assistant", "Mostly yes.", { section: "strategy", followUpQuestions: ["Which buyers should I go after first?"] });
+  const q2 = msg("user", "Give me 3 caption ideas", { section: "content" });
+  const a2 = msg("assistant", "Here are three.", { section: "content" });
+  const q3 = msg("user", "What reels should I post?", { section: "strategy" });
+  const sent = msg("assistant", "You can ask me about reels in the Content section.", { section: "strategy", queryIntent: CONTENT_REDIRECT });
+  const messages = [prompt, strategy, q1, a1, q2, a2, q3, sent];
+  const after = (ids: string[] | null) => messages.filter((m) => !ids?.includes(m.id));
+
+  test("a question goes with Loopy's answer, by either id", () => {
+    assert.deepEqual(followUpToDelete(messages, q1.id), [q1.id, a1.id]);
+    assert.deepEqual(followUpToDelete(messages, a1.id), [q1.id, a1.id]);
+    assert.deepEqual(followUpToDelete(messages, q2.id), [q2.id, a2.id]);
+  });
+
+  test("a question Loopy sent to the Content section goes with that reply", () => {
+    assert.deepEqual(followUpToDelete(messages, q3.id), [q3.id, sent.id]);
+  });
+
+  test("a question without an answer goes alone", () => {
+    const unanswered = msg("user", "And the week after?", { section: "strategy" });
+    assert.deepEqual(followUpToDelete([...messages, unanswered], unanswered.id), [unanswered.id]);
+  });
+
+  test("an answer saved without its question goes alone; its question's delete takes it too", () => {
+    const lone = msg("assistant", "An older note.", { section: "strategy" });
+    const old = [prompt, strategy, q1, a1, lone, q2, a2];
+    assert.deepEqual(followUpToDelete(old, lone.id), [lone.id]);
+    // Left behind, it would follow the 7-day prompt and be read as a second strategy
+    assert.deepEqual(followUpToDelete(old, q1.id), [q1.id, a1.id, lone.id]);
+    assert.deepEqual(
+      strategyAnswers(old.filter((m) => m.id !== q1.id && m.id !== a1.id)).map((s) => s.message.id),
+      [strategy.id, lone.id],
+      "why the lone answer has to go with it"
+    );
+  });
+
+  test("never the strategy, the prompt that asked for it, or anything not in the conversation", () => {
+    assert.equal(followUpToDelete(messages, strategy.id), null);
+    assert.equal(followUpToDelete(messages, prompt.id), null);
+    assert.equal(followUpToDelete(messages, "nope"), null);
+    const retry = [prompt, strategy, q1, a1, msg("user", sevenDayPrompt("Thread & Tonic")), msg("assistant", STRATEGY)];
+    assert.equal(followUpToDelete(retry, retry[5].id), null, "a second strategy is still a strategy");
+  });
+
+  test("refuses a delete that would turn an answer left behind into a strategy", () => {
+    // An older analysis: the 7-day prompt never got its answer, and the strategy came from a question
+    const unanswered = msg("user", sevenDayPrompt("Thread & Tonic"));
+    const asked = msg("user", "Give me a plan");
+    const first = msg("assistant", "Let me look at your buyers first.");
+    const plan = msg("assistant", STRATEGY);
+    const note = msg("assistant", "One more thing.");
+    const old = [unanswered, asked, first, plan, note];
+    assert.deepEqual(strategyAnswers(old).map((s) => s.message.id), [plan.id]);
+    assert.equal(followUpToDelete(old, asked.id), null);
+    assert.deepEqual(followUpToDelete(old, note.id), [note.id]);
+  });
+
+  test("the rest stays as it was: other turns, the strategy's ticked days and scripts", () => {
+    const left = after(followUpToDelete(messages, q1.id));
+    assert.deepEqual(left.map((m) => m.id), [prompt.id, strategy.id, q2.id, a2.id, q3.id, sent.id]);
+    assert.equal(left[1], strategy, "the same message, untouched");
+    assert.deepEqual(left[1].doneDays, [0, 2]);
+  });
+
+  test("Loopy's context and the suggestions forget it", () => {
+    const left = after(followUpToDelete(messages, q1.id));
+    assert.ok(!historyFor(left, "strategy").some((m) => m.id === q1.id || m.id === a1.id));
+    const asked = (list: ChatMessage[]) => sectionThread(list, "strategy").flatMap((t) => (t.question ? [t.question.content] : []));
+    assert.ok(!strategySuggestions([], asked(messages)).includes(q1.content));
+    assert.ok(strategySuggestions([], asked(left)).includes(q1.content), "it can be suggested again");
+  });
+
+  test("a next week's plan leaves the download, its scripts stay with their own question", () => {
+    const ask = "Give me next week's plan";
+    const days = planDaysFrom(STRATEGY);
+    const script: VideoScript = { id: "s1", length: "About 30 seconds", title: "Walk closer", hook: "Stop zooming.", openingShot: "", say: "Walk closer.", film: "", onScreenText: "", cta: "Try it", day: 2 };
+    const weekQc = msg("user", ask, { section: "content" });
+    const weekAc = msg("assistant", "Here is 1 new script for week 2.", { section: "content", queryIntent: "next_week", scripts: [script], week: { n: 2, strategyId: strategy.id } });
+    const weekQs = msg("user", ask, { section: "strategy" });
+    const weekAs = msg("assistant", "Here's week 2, day by day.", { section: "strategy", queryIntent: "next_week", week: { n: 2, strategyId: strategy.id, days } });
+    const all = [...messages, weekQc, weekAc, weekQs, weekAs];
+    assert.equal(contentWeeks(all, strategy)[1].days.length, 7);
+
+    const ids = followUpToDelete(all, weekQs.id);
+    assert.deepEqual(ids, [weekQs.id, weekAs.id]);
+    const left = all.filter((m) => !ids!.includes(m.id));
+    const weeks = contentWeeks(left, strategy);
+    assert.equal(weeks.length, 2, "week 2's scripts are still asked for on Content");
+    assert.deepEqual(weeks[1].days, [], "its plan is gone");
+    assert.deepEqual(weeks[1].from, [weekAc.id]);
+
+    const both = left.filter((m) => !followUpToDelete(left, weekQc.id)!.includes(m.id));
+    assert.equal(contentWeeks(both, strategy).length, 1);
+  });
+
+  test("put back where they were when the server says no, with anything new kept", () => {
+    const ids = followUpToDelete(messages, q2.id)!;
+    const newQ = msg("user", "One more?", { section: "strategy" });
+    const now = [...after(ids), newQ];
+    assert.deepEqual(
+      putBack(now, messages, ids).map((m) => m.id),
+      [...messages.map((m) => m.id), newQ.id]
+    );
+    assert.deepEqual(putBack(messages, messages, ids), messages, "nothing doubled");
   });
 });
 

@@ -1,6 +1,6 @@
 /**
- * What the Content tab's four cards show before they're opened: the best hours, a few videos, the
- * newest story, the top searches. Taken from what's already saved with the analysis, so it never
+ * What the Content tab's three cards show before they're opened: the best hours, the newest story,
+ * the top searches. Taken from what's already saved with the analysis, so it never
  * searches for anything. No I/O: the status route and the page share it.
  */
 
@@ -18,7 +18,6 @@ export function contentPreviewOf(intel: ContentIntel | undefined): ContentPrevie
       months: t.months.map((m) => ({ label: m.label, value: m.value })),
       peakMonths: t.peakMonths,
     },
-    videos: { count: intel.videos.length, thumbnails: intel.videos.flatMap((v) => (v.thumbnail ? [v.thumbnail] : [])).slice(0, 3) },
     news: story && { title: story.title, source: story.source, count: intel.news.length },
     keywords: { count: intel.keywords.length, top: intel.keywords.slice(0, 4).map((k) => k.phrase) },
   };

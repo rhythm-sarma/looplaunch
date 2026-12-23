@@ -6,6 +6,7 @@
 
 import { writeDayGuides } from "@/lib/ai/gemini";
 import { stripDashes } from "@/lib/intelligence/humanize";
+import { firstDayOf } from "@/lib/intelligence/start-date";
 import type { IntelligenceSession } from "@/lib/intelligence/types";
 import { cleanGuide, planSteps, type DayGuide } from "./plan";
 
@@ -17,9 +18,12 @@ const TIMEOUT_MS = 45_000;
 function strategyFor(session: IntelligenceSession, steps: string[]): string | null {
   const messages = session.messages ?? [];
   for (let i = messages.length - 1; i >= 0; i--) {
-    if (messages[i].role !== "assistant") continue;
-    const content = stripDashes(messages[i].content);
-    const found = planSteps(content);
+    const m = messages[i];
+    if (m.role !== "assistant") continue;
+    const content = stripDashes(m.content);
+    // Read in the order its week runs, as the steps were (from the start date's weekday, if any)
+    const chosen = (m.week ? messages.find((x) => x.id === m.week!.strategyId) : m)?.startDate;
+    const found = planSteps(content, firstDayOf(chosen));
     if (found.length === steps.length && found.every((s, k) => s === steps[k])) return content;
   }
   return null;

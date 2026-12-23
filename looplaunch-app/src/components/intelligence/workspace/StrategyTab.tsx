@@ -3,7 +3,8 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { Check, Clapperboard, Clock, OctagonAlert, RotateCcw, Star, X, type LucideIcon } from "lucide-react";
-import { dayName, dayShort, nextDayIndex, type StrategyRef } from "@/lib/intelligence/plan";
+import { dayLabel, dayShort, nextDayIndex, todayIndex, type StrategyRef } from "@/lib/intelligence/plan";
+import { localYmd, shortDate } from "@/lib/intelligence/start-date";
 import type { PlanDay, StrategyPlan, VideoScript } from "@/lib/intelligence/types";
 import { LoopyMascot } from "@/components/loopy/LoopyMascot";
 import LatticeLoader from "@/components/reactbits/LatticeLoader";
@@ -45,8 +46,16 @@ interface StrategyTabProps {
 
 const card = "rounded-[12px] bg-surface";
 const quietAction = "h-9 px-3 rounded-[8px] text-[14px] font-medium text-soft hover:text-ink underline-offset-4 hover:underline cursor-pointer";
-/** The big idea, its explanation over the research column where the page has one */
-const IDEA = "mb-10 @2xl:mb-12 grid gap-y-2 gap-x-10 lg:grid-cols-[minmax(0,1fr)_296px] xl:grid-cols-[minmax(0,1fr)_344px]";
+/** The big idea: one band across the top. Its explanation isn't shown here (since 2026-12-23); it stays in the saved plan, the PDF and the sheet. */
+const IDEA = "mb-10 @2xl:mb-12";
+/**
+ * On a desktop screen (1280px and up) the idea runs on one line across the band: the size fits its length
+ * to the band's width (Gabarito runs 0.41 to 0.46 of its size a letter on real ideas, 0.48 leaves room),
+ * between 20px and 28px. Longer than that still fits, it wraps. 48px is the band's padding.
+ */
+const ideaFit = (line: string) => `clamp(20px, calc((100cqi - 48px) / ${(line.length * 0.48).toFixed(1)}), 28px)`;
+/** North Star and Kill signal say their one thing in the same type; each keeps its own colour. Sized for a sentence, which the kill signal usually is. */
+const TRACK_HEAD = `${display} mt-2 text-[18px] leading-[1.4] font-semibold text-pretty`;
 /** Lights up the part a jump landed on */
 const lit = (on: boolean) => `outline-offset-4 transition-[outline-color] duration-500 outline-2 ${on ? "outline-ink" : "outline-transparent"}`;
 
@@ -73,7 +82,11 @@ export function StrategyTab({
   children,
 }: StrategyTabProps) {
   const done = new Set(strategy.message.doneDays ?? []);
-  const next = nextDayIndex(plan, strategy.message.doneDays);
+  // A plan with dates (the founder chose when to start) follows the calendar: the next day to do is
+  // the first one not done from today on, and today's day says so.
+  const today = localYmd();
+  const next = nextDayIndex(plan, strategy.message.doneDays, today);
+  const todayAt = todayIndex(plan, today);
   // The day picked from the week; until one is, the next day to do
   const [picked, setPicked] = useState<number | null>(null);
   const [flash, setFlash] = useState<string | null>(null);
@@ -146,29 +159,23 @@ export function StrategyTab({
 
       {asWritten ? null : plan.bigIdea ? (
         <motion.section {...rise(0)} aria-labelledby="big-idea" className={`${IDEA} rounded-[12px] p-5 @2xl:p-6`} style={{ background: TINT.purple }}>
-          <div className="min-w-0">
-            <h2 id="big-idea" className="flex items-center gap-2.5 text-[14px] font-semibold" style={{ color: MARK.purple }}>
-              <LoopyMascot size={32} />
-              Big idea
-            </h2>
-            {/* Sized so the idea takes two lines at most, on a phone and on a desktop */}
-            <p className={`${display} mt-3 leading-[1.25] font-semibold text-ink text-balance ${plan.bigIdea.line.length > 90 ? "text-[18px] @2xl:text-[20px]" : "text-[20px] @2xl:text-[28px]"}`}>
-              {plan.bigIdea.line}
-            </p>
-          </div>
-          {plan.bigIdea.detail && <p className="min-w-0 self-end text-[16px] leading-[1.6] text-body max-w-[76ch] text-pretty">{plan.bigIdea.detail}</p>}
+          <h2 id="big-idea" className="flex items-center gap-2.5 text-[14px] font-semibold" style={{ color: MARK.purple }}>
+            <LoopyMascot size={32} />
+            Big idea
+          </h2>
+          {/* Two lines at most on phones and tablets, wrapping as it needs; one line across the band on a desktop (ideaFit) */}
+          <p
+            className={`${display} mt-3 leading-[1.25] font-semibold text-ink text-balance ${plan.bigIdea.line.length > 90 ? "text-[18px] max-xl:@2xl:text-[20px]" : "text-[20px] max-xl:@2xl:text-[28px]"} xl:[font-size:var(--idea-fit)]`}
+            style={{ "--idea-fit": ideaFit(plan.bigIdea.line) } as React.CSSProperties}
+          >
+            {plan.bigIdea.line}
+          </p>
         </motion.section>
       ) : (
         loading && (
-          <div className={`${IDEA} ${card} p-5 @2xl:p-6`} aria-hidden="true">
-            <div className="space-y-4">
-              <Bar w="92px" />
-              <Bar w="min(560px, 85%)" h={28} />
-            </div>
-            <div className="self-end space-y-3">
-              <Bar w="95%" />
-              <Bar w="70%" />
-            </div>
+          <div className={`${IDEA} ${card} p-5 @2xl:p-6 space-y-4`} aria-hidden="true">
+            <Bar w="92px" />
+            <Bar w="min(560px, 85%)" h={28} />
           </div>
         )
       )}
@@ -189,13 +196,14 @@ export function StrategyTab({
                 </div>
                 {next === -1 && <AllDone count={plan.days.length} onAskNext={() => onAskAbout(`I've finished all ${plan.days.length} days. What worked best: `)} />}
                 <div className={`mt-4 ${card} ${lit(flash === `day-${shown}`)}`}>
-                  <WeekStrip days={plan.days} done={done} next={next} shown={shown} onPick={setPicked} />
+                  <WeekStrip days={plan.days} done={done} next={next} today={todayAt} shown={shown} onPick={setPicked} />
                   {shown !== -1 && (
                     <DayPanel
                       day={plan.days[shown]}
                       index={shown}
                       done={done.has(shown)}
                       next={next}
+                      isToday={shown === todayAt}
                       loadingSteps={loading}
                       scripts={scriptsFor(shown)}
                       onToggleDone={(v) => {
@@ -274,7 +282,22 @@ export function StrategyTab({
 
 // ─── The week ───
 
-function WeekStrip({ days, done, next, shown, onPick }: { days: PlanDay[]; done: Set<number>; next: number; shown: number; onPick: (i: number) => void }) {
+function WeekStrip({
+  days,
+  done,
+  next,
+  today,
+  shown,
+  onPick,
+}: {
+  days: PlanDay[];
+  done: Set<number>;
+  next: number;
+  /** The day that falls on today's date, or -1 */
+  today: number;
+  shown: number;
+  onPick: (i: number) => void;
+}) {
   return (
     <ol className="p-1.5 @2xl:p-2 grid gap-1" style={{ gridTemplateColumns: `repeat(${Math.min(days.length, 7)}, minmax(0, 1fr))` }} aria-label="The week">
       {days.map((d, i) => {
@@ -287,7 +310,7 @@ function WeekStrip({ days, done, next, shown, onPick }: { days: PlanDay[]; done:
               type="button"
               onClick={() => onPick(i)}
               aria-pressed={isShown}
-              aria-label={`${dayName(d.day)}: ${d.title}${isDone ? ", done" : i === next ? ", next up" : ""}`}
+              aria-label={`${i === today ? "Today, " : ""}${dayLabel(d)}: ${d.title}${isDone ? ", done" : i === next ? ", next up" : ""}`}
               className={`relative w-full h-full min-h-16 @4xl:min-h-[92px] rounded-[8px] px-1 py-2.5 @4xl:p-3 flex flex-col items-center @4xl:items-start justify-center @4xl:justify-start @4xl:gap-2 @4xl:text-left cursor-pointer touch-manipulation transition-colors duration-200 active:scale-[0.98] outline-none focus-visible:ring-2 focus-visible:ring-ink ${
                 isShown ? "" : "hover:bg-field"
               }`}
@@ -298,7 +321,15 @@ function WeekStrip({ days, done, next, shown, onPick }: { days: PlanDay[]; done:
                 className="relative z-[1] w-full flex flex-col-reverse @4xl:flex-row items-center justify-between gap-1.5 transition-colors duration-300"
                 style={{ color: isShown ? MARK.purple : "var(--c-soft)" }}
               >
-                <span className="text-[13px] @4xl:text-[14px] font-semibold">{dayShort(d.day)}</span>
+                <span className="flex flex-col items-center @4xl:flex-row @4xl:items-baseline @4xl:gap-1.5 min-w-0">
+                  <span className="text-[13px] @4xl:text-[14px] font-semibold">{dayShort(d.day)}</span>
+                  {/* A plan with dates: the day's date under its name ("22 Dec"), or "Today" */}
+                  {d.date && (
+                    <span className={`text-[11px] @4xl:text-[13px] leading-tight whitespace-nowrap tabular-nums ${i === today ? "font-semibold" : "font-medium"}`}>
+                      {i === today ? "Today" : shortDate(d.date)}
+                    </span>
+                  )}
+                </span>
                 <AnimatePresence initial={false} mode="popLayout">
                   {isDone ? (
                     <motion.span key="tick" initial={{ scale: 0 }} animate={{ scale: 1 }} transition={{ type: "spring", duration: 0.4, bounce: 0.45 }}>
@@ -349,6 +380,7 @@ function DayPanel({
   index,
   done,
   next,
+  isToday,
   loadingSteps,
   scripts,
   onToggleDone,
@@ -360,6 +392,8 @@ function DayPanel({
   index: number;
   done: boolean;
   next: number;
+  /** The day falls on today's date (only for a plan with dates) */
+  isToday: boolean;
   loadingSteps: boolean;
   /** The scripts posted on this day */
   scripts: VideoScript[];
@@ -391,9 +425,9 @@ function DayPanel({
         <div className="p-5 @2xl:p-6 grid gap-y-5 gap-x-8 @4xl:grid-cols-[minmax(0,1fr)_auto]">
           <div className="min-w-0">
             <p className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[14px] font-medium text-soft">
-              <span style={index === next ? { color: MARK.purple } : undefined}>
-                {index === next ? "Next up: " : ""}
-                {dayName(day.day)}
+              <span style={index === next || isToday ? { color: MARK.purple } : undefined}>
+                {isToday ? "Today, " : index === next ? "Next up: " : ""}
+                {dayLabel(day)}
               </span>
               {day.minutes !== undefined && (
                 <span className="inline-flex items-center gap-1.5 tabular-nums">
@@ -434,7 +468,7 @@ function DayPanel({
                 {scripts.length === 1 ? "View the script" : `View the ${scripts.length} scripts`}
               </button>
             )}
-            <button type="button" onClick={() => onAskAbout(`About ${dayName(day.day)} (${day.title}): `)} className={quietAction}>
+            <button type="button" onClick={() => onAskAbout(`About ${dayLabel(day)} (${day.title}): `)} className={quietAction}>
               Ask about this day
             </button>
           </div>
@@ -508,7 +542,7 @@ function Track({ plan, loading, flash }: { plan: StrategyPlan; loading: boolean;
           Star,
           MARK.blue,
           plan.northStar && (
-            <p className={`${display} mt-2 text-[20px] leading-[1.3] font-semibold text-pretty`} style={{ color: MARK.blue }}>
+            <p className={TRACK_HEAD} style={{ color: MARK.blue }}>
               {plan.northStar.metric}
             </p>
           ),
@@ -518,7 +552,7 @@ function Track({ plan, loading, flash }: { plan: StrategyPlan; loading: boolean;
           "Kill signal",
           OctagonAlert,
           MARK.red,
-          plan.killSignal && <p className="mt-2 text-[16px] leading-[1.6] font-semibold text-ink text-pretty">{plan.killSignal.signal}</p>,
+          plan.killSignal && <p className={`${TRACK_HEAD} text-ink`}>{plan.killSignal.signal}</p>,
           plan.killSignal?.action,
         )}
       </div>

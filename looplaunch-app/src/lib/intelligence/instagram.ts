@@ -98,37 +98,61 @@ export const CAPTION_RULES = `- "firstLine": what shows before Instagram cuts th
 
 // ─── The hook lab ───
 
-/** 26 ways to open a Reel: the shape of the line, and what it's good for. */
-export const HOOK_FORMULAS: { name: string; use: string }[] = [
-  { name: "{Specific amount} is what {one mistake} cost me.", use: "trust, fast" },
-  { name: "Stop {common action}. Do {alternative} instead.", use: "saves and arguments" },
-  { name: "Nobody tells you that {uncomfortable truth}.", use: "new audiences" },
-  { name: "{This thing} replaced {expensive thing} for {price}.", use: "demos and price gaps" },
-  { name: "This used to take {long time}. Now it takes {short time}.", use: "process videos where the payoff is speed" },
-  { name: "I {did thing} for {N days}. Here are the actual numbers.", use: "experiments with real numbers" },
-  { name: "You're doing {thing} wrong, and it's not your fault.", use: "teaching without insulting" },
-  { name: "I spent {N years} {inside the thing}. Here's what we never said.", use: "authority, only if the years are real" },
-  { name: "Steal this {artifact}. It took me {time} to get right.", use: "saves and sends" },
-  { name: "If you {specific situation}, this fixes it in {short time}.", use: "qualifying the right buyer" },
-  { name: "{N} {things} that {outcome}. Number {k} is the one nobody uses.", use: "keeping viewers to the end" },
-  { name: '"{Objection they actually say}." Fine. Here\'s the version that works anyway.', use: "people who said no once" },
-  { name: "{Show the old thing}. {Show the new thing}. {One line on what changed}.", use: "anything visual" },
-  { name: "{Specific group}, this is the one you've been ignoring.", use: "narrowing to the buyer who converts" },
-  { name: "My first {N} {attempts} did nothing. Here's what changed.", use: "beginners, high comments" },
-  { name: '"{Question exactly as buyers ask it}": I get this every week.', use: "search: questions typed the way people type them" },
-  { name: "{A} versus {B}. I tried both and it wasn't close.", use: "comments from people who hold an opinion" },
-  { name: "{Start mid-action.} Watch what this does.", use: "visible results, no setup" },
-  { name: "{Thing} changes on {date}. Do {action} before then.", use: "real deadlines: sales, seasons, launches" },
-  { name: "You don't need {the thing everyone says you need}.", use: "relief, very high saves" },
-  { name: "...and that's when {the turn}.", use: "stories that start mid-scene" },
-  { name: "{A well-known saying, flipped.}", use: "making people stop and check" },
-  { name: "{N}% of {group} {surprising fact}.", use: "sends, only with a real number" },
-  { name: "This is the new {thing}.", use: "physical products" },
-  { name: "There was one {customer} who {outcome} in {time}.", use: "proof before you have your own numbers" },
-  { name: "The {fastest / only} {way to get thing} is {the answer}.", use: "one clear claim" },
+/** The kinds of opening. Loopy names one per hook so the five come out different; the page doesn't show it. */
+export const HOOK_TYPES = ["Question", "Bold claim", "Number", "Story", "Mistake", "Contrast", "Callout", "Demo", "Deadline"] as const;
+export type HookType = (typeof HOOK_TYPES)[number];
+
+/** 26 ways to open a Reel: the shape of the line, what it's good for, and its kind. */
+export const HOOK_FORMULAS: { name: string; use: string; type: HookType }[] = [
+  { name: "{Specific amount} is what {one mistake} cost me.", use: "trust, fast", type: "Mistake" },
+  { name: "Stop {common action}. Do {alternative} instead.", use: "saves and arguments", type: "Bold claim" },
+  { name: "Nobody tells you that {uncomfortable truth}.", use: "new audiences", type: "Bold claim" },
+  { name: "{This thing} replaced {expensive thing} for {price}.", use: "demos and price gaps", type: "Contrast" },
+  { name: "This used to take {long time}. Now it takes {short time}.", use: "process videos where the payoff is speed", type: "Contrast" },
+  { name: "I {did thing} for {N days}. Here are the actual numbers.", use: "experiments with real numbers", type: "Number" },
+  { name: "You're doing {thing} wrong, and it's not your fault.", use: "teaching without insulting", type: "Mistake" },
+  { name: "I spent {N years} {inside the thing}. Here's what we never said.", use: "authority, only if the years are real", type: "Story" },
+  { name: "Steal this {artifact}. It took me {time} to get right.", use: "saves and sends", type: "Bold claim" },
+  { name: "If you {specific situation}, this fixes it in {short time}.", use: "qualifying the right buyer", type: "Callout" },
+  { name: "{N} {things} that {outcome}. Number {k} is the one nobody uses.", use: "keeping viewers to the end", type: "Number" },
+  { name: '"{Objection they actually say}." Fine. Here\'s the version that works anyway.', use: "people who said no once", type: "Callout" },
+  { name: "{Show the old thing}. {Show the new thing}. {One line on what changed}.", use: "anything visual", type: "Contrast" },
+  { name: "{Specific group}, this is the one you've been ignoring.", use: "narrowing to the buyer who converts", type: "Callout" },
+  { name: "My first {N} {attempts} did nothing. Here's what changed.", use: "beginners, high comments", type: "Story" },
+  { name: '"{Question exactly as buyers ask it}": I get this every week.', use: "search: questions typed the way people type them", type: "Question" },
+  { name: "{A} versus {B}. I tried both and it wasn't close.", use: "comments from people who hold an opinion", type: "Contrast" },
+  { name: "{Start mid-action.} Watch what this does.", use: "visible results, no setup", type: "Demo" },
+  { name: "{Thing} changes on {date}. Do {action} before then.", use: "real deadlines: sales, seasons, launches", type: "Deadline" },
+  { name: "You don't need {the thing everyone says you need}.", use: "relief, very high saves", type: "Bold claim" },
+  { name: "...and that's when {the turn}.", use: "stories that start mid-scene", type: "Story" },
+  { name: "{A well-known saying, flipped.}", use: "making people stop and check", type: "Bold claim" },
+  { name: "{N}% of {group} {surprising fact}.", use: "sends, only with a real number", type: "Number" },
+  { name: "This is the new {thing}.", use: "physical products", type: "Demo" },
+  { name: "There was one {customer} who {outcome} in {time}.", use: "proof before you have your own numbers", type: "Story" },
+  { name: "The {fastest / only} {way to get thing} is {the answer}.", use: "one clear claim", type: "Bold claim" },
 ];
 
-/** Up to five other openings, each with its formula, spoken line, on-screen line and reason. */
+/** A formula's shape with its blanks emptied, so "Stop {x}. Do {y} instead." matches however the blanks were named. */
+const shape = (formula: string) =>
+  formula
+    .toLowerCase()
+    .replace(/\{[^}]*\}/g, "{}")
+    .replace(/[^a-z0-9{}%]+/g, " ")
+    .trim();
+const TYPE_BY_SHAPE = new Map(HOOK_FORMULAS.map((f) => [shape(f.name), f.type]));
+const TYPE_BY_NAME = new Map(HOOK_TYPES.map((t) => [t.toLowerCase(), t]));
+
+/**
+ * An opening's kind: the one Loopy gave it if it's one of HOOK_TYPES, else the kind of the
+ * formula it names (options saved before kinds were asked for), else none. The opening a swap put
+ * back in the list (plan.ts swapHook calls it "The opening before") has no kind.
+ */
+export function hookType(option: { type?: unknown; formula?: unknown }): HookType | undefined {
+  const given = typeof option.type === "string" ? TYPE_BY_NAME.get(option.type.trim().toLowerCase().replace(/\s+/g, " ")) : undefined;
+  return given ?? (typeof option.formula === "string" ? TYPE_BY_SHAPE.get(shape(option.formula)) : undefined);
+}
+
+/** Up to five other openings, each with its kind, formula, spoken line, on-screen line and reason. */
 export function cleanHookOptions(raw: unknown): HookOption[] {
   const r = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : {};
   const list = Array.isArray(raw) ? raw : Array.isArray(r.hooks) ? r.hooks : [];
@@ -137,7 +161,9 @@ export function cleanHookOptions(raw: unknown): HookOption[] {
     const h = item && typeof item === "object" ? (item as Record<string, unknown>) : {};
     const hook = tidy(h.hook, 220);
     if (!hook) continue;
-    out.push({ formula: tidy(h.formula, 90), hook, onScreenText: tidy(h.onScreenText, 80), why: tidy(h.why, 220) });
+    const formula = tidy(h.formula, 90);
+    const type = hookType({ type: h.type, formula });
+    out.push({ ...(type ? { type } : {}), formula, hook, onScreenText: tidy(h.onScreenText, 80), why: tidy(h.why, 220) });
     if (out.length === 5) break;
   }
   return out;

@@ -1,6 +1,7 @@
 /**
  * Google OAuth and Google Calendar over plain HTTPS (no Google SDK).
  * Read-only: we ask for calendar.events.readonly and only ever list events.
+ * Google Sheets (lib/google-sheets.ts) signs in through here too, with a permission of its own.
  */
 
 import { createHash, randomBytes } from "node:crypto";
@@ -58,18 +59,22 @@ export function pkceChallenge(verifier: string): string {
   return createHash("sha256").update(verifier).digest("base64url");
 }
 
-/** Google's consent page. `prompt=consent` with offline access makes Google return a refresh token every time. */
+/**
+ * Google's consent page, for the calendar unless `scopes` says otherwise. `prompt=consent` with offline
+ * access makes Google return a refresh token every time. `once` is for a job done right away: no refresh
+ * token, and people pick their account each time but only agree the first time.
+ */
 export function buildAuthUrl(
   client: Pick<GoogleClient, "clientId" | "redirectUri">,
-  options: { state: string; codeVerifier: string; loginHint?: string }
+  options: { state: string; codeVerifier: string; loginHint?: string; scopes?: string[]; once?: boolean }
 ): string {
   const params = new URLSearchParams({
     client_id: client.clientId,
     redirect_uri: client.redirectUri,
     response_type: "code",
-    scope: GOOGLE_SCOPES.join(" "),
-    access_type: "offline",
-    prompt: "select_account consent",
+    scope: (options.scopes ?? GOOGLE_SCOPES).join(" "),
+    access_type: options.once ? "online" : "offline",
+    prompt: options.once ? "select_account" : "select_account consent",
     state: options.state,
     code_challenge: pkceChallenge(options.codeVerifier),
     code_challenge_method: "S256",
@@ -153,9 +158,10 @@ export async function revokeToken(token: string): Promise<boolean> {
   }
 }
 
-export function hasCalendarScope(scope: string): boolean {
-  return scope.split(/\s+/).includes(CALENDAR_SCOPE);
-}
+/** Whether the person granted this one: they can untick it on Google's page. */
+export const hasScope = (granted: string, scope: string) => granted.split(/\s+/).includes(scope);
+
+export const hasCalendarScope = (granted: string) => hasScope(granted, CALENDAR_SCOPE);
 
 /**
  * The connected Google account's email, from the ID token. It came straight from Google's token
@@ -183,7 +189,7 @@ export interface CalendarEvent {
   attendees?: { self?: boolean; responseStatus?: string }[];
 }
 
-interface CalendarErrorBody {
+interface ErrorBody {
   error?: {
     message?: string;
     status?: string;
@@ -192,17 +198,21 @@ interface CalendarErrorBody {
   };
 }
 
+/** Why a Google API said no, from its answer. */
+export async function apiError(res: Response, what: string): Promise<GoogleApiError> {
+  const body = (await res.json().catch(() => ({}))) as ErrorBody;
+  const reason =
+    body.error?.details?.find((d) => d.reason)?.reason || body.error?.errors?.[0]?.reason || body.error?.status || `http_${res.status}`;
+  return new GoogleApiError(`${what}: ${body.error?.message || reason}`, res.status, reason);
+}
+
 async function calendarGet<T>(accessToken: string, path: string, params: Record<string, string>): Promise<T> {
   const res = await fetch(`${CALENDAR_API}${path}?${new URLSearchParams(params).toString()}`, {
     headers: { Authorization: `Bearer ${accessToken}` },
     cache: "no-store",
   });
-  if (res.ok) return (await res.json()) as T;
-
-  const body = (await res.json().catch(() => ({}))) as CalendarErrorBody;
-  const reason =
-    body.error?.details?.find((d) => d.reason)?.reason || body.error?.errors?.[0]?.reason || body.error?.status || `http_${res.status}`;
-  throw new GoogleApiError(`Google Calendar request failed: ${body.error?.message || reason}`, res.status, reason);
+  if (!res.ok) throw await apiError(res, "Google Calendar request failed");
+  return (await res.json()) as T;
 }
 
 /** The primary calendar's time zone, e.g. "Asia/Kolkata". */

@@ -8,7 +8,7 @@
 
 import { createServerClient } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
-import { hasSupabaseAuthConfig, supabaseAuthConfig } from "@/lib/auth/config";
+import { authCookieOptions, hasSupabaseAuthConfig, supabaseAuthConfig } from "@/lib/auth/config";
 import { canUseApp } from "@/lib/auth/team";
 
 /** Pages anyone may open: the waitlist itself, login, and files for search engines and browsers. */
@@ -29,6 +29,7 @@ export async function proxy(request: NextRequest) {
   const { url, key } = supabaseAuthConfig();
 
   const supabase = createServerClient(url, key, {
+    cookieOptions: authCookieOptions,
     cookies: {
       getAll() {
         return request.cookies.getAll();

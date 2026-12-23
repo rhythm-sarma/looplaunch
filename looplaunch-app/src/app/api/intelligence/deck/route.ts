@@ -10,6 +10,7 @@ import { NextResponse } from "next/server";
 import { rejectIfNoAccess } from "@/lib/auth/team-guard";
 import { DeckError, MAX_DECK_BYTES, readDeck } from "@/lib/deck/extract";
 import { rejectIfTooMany } from "@/lib/security/rate-limit";
+import { readForm } from "@/lib/security/request-body";
 import { getSignedInClaims } from "@/lib/auth/supabase-server";
 
 export async function POST(request: Request) {
@@ -18,15 +19,17 @@ export async function POST(request: Request) {
   const limited = rejectIfTooMany(request, "deck", (await getSignedInClaims())?.userId);
   if (limited) return limited;
 
-  // Refuse an oversized body before reading it, when the browser says how big it is.
+  // Refuse an oversized body before reading it, when the browser says how big it is. When it
+  // doesn't, readForm stops at the same size.
+  const maxBytes = MAX_DECK_BYTES + 64 * 1024;
   const declared = Number(request.headers.get("content-length") || 0);
-  if (declared > MAX_DECK_BYTES + 64 * 1024) {
+  if (declared > maxBytes) {
     return NextResponse.json({ error: `That file is over ${MAX_DECK_BYTES / 1024 / 1024} MB. Export a smaller copy and try again.` }, { status: 413 });
   }
 
   let file: FormDataEntryValue | null;
   try {
-    file = (await request.formData()).get("file");
+    file = (await readForm(request, maxBytes)).get("file");
   } catch {
     return NextResponse.json({ error: "The upload didn't come through. Please try again." }, { status: 400 });
   }

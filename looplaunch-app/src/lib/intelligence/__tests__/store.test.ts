@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 import { FakeSupabase } from "../../db/__tests__/fake-supabase";
-import { addMessagesToSession, claimSession, createSession, deleteOwnedSession, getSession, listSessionSummaries, updateMessage, updateSession } from "../store";
+import { addMessagesToSession, claimSession, createSession, deleteFollowUp, deleteOwnedSession, getSession, listSessionSummaries, updateMessage, updateSession } from "../store";
 import type { ChatMessage } from "../types";
 
 const say = (id: string, role: "user" | "assistant", content: string): ChatMessage => ({ id, role, content, timestamp: "2026-12-20T00:00:00.000Z" });
@@ -101,5 +101,72 @@ describe("the lists on Home and History", () => {
     assert.deepEqual(await listSessionSummaries("asha"), []);
     db.fail = null;
     assert.equal((await listSessionSummaries("asha")).length, 1);
+  });
+});
+
+describe("deleting a question", () => {
+  const conversation = (): ChatMessage[] => [
+    say("p", "user", "Build a prioritized 7-Day execution strategy for Shop"),
+    {
+      ...say("a", "assistant", "Your strategy"),
+      doneDays: [0, 3],
+      scripts: [{ id: "s1", length: "About 30 seconds", title: "Walk closer", hook: "Stop zooming.", openingShot: "", say: "Walk closer.", film: "", onScreenText: "", cta: "Try it", status: "posted" }],
+    },
+    say("q1", "user", "Is my price right?"),
+    say("a1", "assistant", "Mostly yes."),
+    { ...say("q2", "user", "Give me 3 captions"), section: "content" },
+    { ...say("a2", "assistant", "Here are three."), section: "content" },
+  ];
+  const ids = (messages: unknown) => (messages as ChatMessage[]).map((m) => m.id);
+
+  test("the question and Loopy's answer leave memory and the database in one save; the strategy stays as it was", async () => {
+    const db = new FakeSupabase({ sessions: [analysis(1, { messages: conversation() })] }).install();
+    assert.equal((await listSessionSummaries("asha"))[0].questionCount, 2);
+    await getSession("s1");
+    db.take();
+
+    assert.deepEqual(await deleteFollowUp("s1", "q1"), { removed: ["q1", "a1"] });
+    assert.deepEqual(db.take("sessions").map((q) => q.action), ["update"]);
+    const saved = db.tables.sessions[0].messages as ChatMessage[];
+    assert.deepEqual(ids(saved), ["p", "a", "q2", "a2"]);
+    assert.deepEqual(saved[1].doneDays, [0, 3]);
+    assert.equal(saved[1].scripts?.[0].status, "posted");
+    assert.deepEqual(ids((await getSession("s1"))?.messages), ["p", "a", "q2", "a2"], "memory doesn't serve the old copy");
+    assert.equal((await listSessionSummaries("asha"))[0].questionCount, 1, "History counts one question fewer");
+  });
+
+  test("by the answer's id too; another tab's question is left alone", async () => {
+    const db = new FakeSupabase({ sessions: [analysis(1, { messages: conversation() })] }).install();
+    assert.deepEqual(await deleteFollowUp("s1", "a2"), { removed: ["q2", "a2"] });
+    assert.deepEqual(ids(db.tables.sessions[0].messages), ["p", "a", "q1", "a1"]);
+  });
+
+  test("never the strategy or its prompt; an id that isn't there is not found; neither saves", async () => {
+    const db = new FakeSupabase({ sessions: [analysis(1, { messages: conversation() })] }).install();
+    await getSession("s1");
+    db.take();
+    assert.equal(await deleteFollowUp("s1", "a"), "refused");
+    assert.equal(await deleteFollowUp("s1", "p"), "refused");
+    assert.equal(await deleteFollowUp("s1", "gone"), "not-found");
+    assert.equal(await deleteFollowUp("nope", "q1"), "not-found");
+    assert.deepEqual(db.take("sessions").filter((q) => q.action !== "select"), []);
+    assert.deepEqual(ids((await getSession("s1"))?.messages), ["p", "a", "q1", "a1", "q2", "a2"]);
+  });
+
+  test("a save that fails puts them back in memory, where they were", async () => {
+    const db = new FakeSupabase({ sessions: [analysis(1, { messages: conversation() })] }).install();
+    await getSession("s1");
+    db.fail = (q) => (q.action === "update" ? "timeout" : undefined);
+    assert.equal(await deleteFollowUp("s1", "q1"), "failed");
+    assert.deepEqual(ids((await getSession("s1"))?.messages), ["p", "a", "q1", "a1", "q2", "a2"]);
+    assert.deepEqual(ids(db.tables.sessions[0].messages), ["p", "a", "q1", "a1", "q2", "a2"]);
+  });
+
+  test("an answer saved while the delete is on its way isn't lost", async () => {
+    const db = new FakeSupabase({ sessions: [analysis(1, { messages: conversation() })] }).install();
+    db.delayMs = 10;
+    await getSession("s1");
+    await Promise.all([deleteFollowUp("s1", "q1"), addMessagesToSession("s1", [say("q3", "user", "And Diwali?"), say("a3", "assistant", "Start early.")])]);
+    assert.deepEqual(ids(db.tables.sessions[0].messages), ["p", "a", "q2", "a2", "q3", "a3"]);
   });
 });

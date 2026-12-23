@@ -1,7 +1,7 @@
 import { createServerClient } from "@supabase/ssr";
 import { cookies } from "next/headers";
 import type { User } from "@supabase/supabase-js";
-import { hasSupabaseAuthConfig, supabaseAuthConfig } from "./config";
+import { authCookieOptions, hasSupabaseAuthConfig, supabaseAuthConfig } from "./config";
 
 /** Supabase client for server code (route handlers, server components). Reads the login cookie. */
 export async function createSupabaseServerClient() {
@@ -9,6 +9,7 @@ export async function createSupabaseServerClient() {
   const cookieStore = await cookies();
 
   return createServerClient(url, key, {
+    cookieOptions: authCookieOptions,
     cookies: {
       getAll() {
         return cookieStore.getAll();

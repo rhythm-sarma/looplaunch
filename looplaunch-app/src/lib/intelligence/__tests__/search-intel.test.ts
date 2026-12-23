@@ -133,6 +133,24 @@ describe("Search Intel view", () => {
     assert.ok(problems.some((p) => p.includes("own ad")));
     assert.ok(problems.some((p) => p.includes("ads count")));
   });
+
+  test("older analyses' notes and score reasons name Loopy, not the AI or search providers", async () => {
+    const session = await storedSession();
+    session.marketIntelligence!.research!.limitations = [
+      "Gemini was unavailable, so competitors were picked from how often they appear in search and have no match score.",
+      "The Tavily web search failed, so fewer sources were checked.",
+    ];
+    session.competitorIntelligence = session.competitorIntelligence!.map((c) => ({
+      ...c,
+      scoreFactors: [{ key: "product", label: "Similar product", points: 40, max: 50, basis: "Gemini's reading of the search results about them" }],
+    }));
+    const view = buildSearchIntelView(session, { locked: false });
+    assert.deepEqual(view.limitations, [
+      "Loopy was unavailable, so competitors were picked from how often they appear in search and have no match score.",
+      "The web search failed, so fewer sources were checked.",
+    ]);
+    assert.equal(view.competitors[0].scoreFactors?.[0].basis, "Loopy's reading of the search results about them");
+  });
 });
 
 describe("Research brief for the strategy model", () => {

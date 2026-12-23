@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, type ReactNode } from "react";
+import type { ReactNode } from "react";
 import { motion, useReducedMotion } from "motion/react";
 import { ArrowUpRight } from "lucide-react";
 import { hourName, inBestWindow } from "@/lib/intelligence/content-preview";
@@ -19,33 +19,35 @@ export const originOf = (el: HTMLElement): Origin => {
 /** Before the first look-up (an older analysis): what each card will hold. */
 const WILL_SHOW: Record<ContentTool, string> = {
   time: "The hours and months your buyers search most.",
-  videos: "Videos already getting views in your market.",
   news: "This month's stories, with a post idea for each.",
   keywords: "Phrases buyers type, ready for captions and hashtags.",
 };
 
 /**
- * "More for your posts": four tools, each in its own colour with a first look at what's inside, so
+ * "More for your posts": three tools, each in its own colour with a first look at what's inside, so
  * they can be told apart at a glance. The same colour carries on in the window a card opens.
+ * Three across on a wide tab; on a mid-size one the best time takes the top row and the other two
+ * share the next, so no row is left half empty. They open the "More for your posts" tab (`first`:
+ * no room above them).
  */
-export function ToolCards({ preview, onOpen }: { preview?: ContentPreview; onOpen: (tool: ContentTool, origin: Origin) => void }) {
+export function ToolCards({ preview, onOpen, first = false }: { preview?: ContentPreview; onOpen: (tool: ContentTool, origin: Origin) => void; first?: boolean }) {
   return (
-    <motion.section {...rise(2)} aria-labelledby="tools-title" className="mt-10 @2xl:mt-12">
+    <motion.section {...rise(first ? 0 : 2)} aria-labelledby="tools-title" className={first ? "" : "mt-10 @2xl:mt-12"}>
       <h2 id="tools-title" className={sectionTitle}>
         More for your posts
       </h2>
       <p className="mt-1 text-[15px] leading-relaxed text-soft">
         {preview ? <>From Google searches for &ldquo;{preview.term}&rdquo;.</> : "From Google searches about your market. The first one you open takes about 15 seconds."}
       </p>
-      <div className="mt-4 grid gap-3 @2xl:grid-cols-2">
-        {TOOLS.map((tool) => {
+      <div className="mt-4 grid gap-3 @2xl:grid-cols-2 @4xl:grid-cols-3">
+        {TOOLS.map((tool, i) => {
           const { Icon, tone, title } = TOOL[tool];
           return (
             <button
               key={tool}
               type="button"
               onClick={(e) => onOpen(tool, originOf(e.currentTarget))}
-              className="group flex flex-col rounded-[12px] p-5 text-left cursor-pointer touch-manipulation border border-transparent hover:border-[var(--line)] active:scale-[0.985] transition-[border-color,scale] duration-200 outline-none focus-visible:ring-2 focus-visible:ring-ink"
+              className={`${i === 0 ? "@2xl:col-span-2 @4xl:col-span-1" : ""} group flex flex-col rounded-[12px] p-5 text-left cursor-pointer touch-manipulation border border-transparent hover:border-[var(--line)] active:scale-[0.985] transition-[border-color,scale] duration-200 outline-none focus-visible:ring-2 focus-visible:ring-ink`}
               style={{ background: TINT[tone], "--line": fade(LINE[tone], 60) } as React.CSSProperties}
             >
               <span className="flex items-center gap-2.5 text-[16px] font-semibold" style={{ color: MARK[tone] }}>
@@ -68,7 +70,6 @@ export function ToolCards({ preview, onOpen }: { preview?: ContentPreview; onOpe
 
 const looks: Record<ContentTool, (p: ContentPreview) => ReactNode> = {
   time: (p) => p.time && <TimeLook time={p.time} />,
-  videos: (p) => p.videos.count > 0 && <VideosLook videos={p.videos} />,
   news: (p) =>
     p.news && (
       <>
@@ -127,45 +128,6 @@ function TimeLook({ time }: { time: NonNullable<ContentPreview["time"]> }) {
         ))}
         </span>
       </span>
-    </span>
-  );
-}
-
-function VideosLook({ videos }: { videos: ContentPreview["videos"] }) {
-  return (
-    <>
-      {videos.thumbnails.length > 0 && (
-        <span className="grid grid-cols-3 gap-2">
-          {videos.thumbnails.map((src) => (
-            <Thumb key={src} src={src} />
-          ))}
-        </span>
-      )}
-      <span className="mt-2 text-[14px] text-soft">{videos.count === 1 ? "1 video" : `${videos.count} videos`} your market is watching now</span>
-    </>
-  );
-}
-
-/** Its space is held by a block of the card's colour, and the picture fades in over it. */
-function Thumb({ src }: { src: string }) {
-  const [state, setState] = useState<"loading" | "ready" | "failed">("loading");
-  return (
-    <span className="relative block aspect-video rounded-[6px] overflow-hidden bg-red-line/7">
-      {state !== "failed" && (
-        // eslint-disable-next-line @next/next/no-img-element
-        <img
-          src={src}
-          alt=""
-          loading="lazy"
-          // A saved picture can be there before React is listening
-          ref={(el) => {
-            if (el?.complete && el.naturalWidth > 0) setState("ready");
-          }}
-          onLoad={() => setState("ready")}
-          onError={() => setState("failed")}
-          className={`w-full h-full object-cover transition-opacity duration-500 ${state === "ready" ? "opacity-100" : "opacity-0"}`}
-        />
-      )}
     </span>
   );
 }

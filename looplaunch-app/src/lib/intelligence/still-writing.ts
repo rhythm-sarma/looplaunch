@@ -13,7 +13,7 @@ export const ANSWER_WITHIN_MS = 60_000;
 /** How long the page keeps asking before it gives up. Longer than any run can take. */
 export const GIVE_UP_AFTER_MS = 9 * 60 * 1000;
 
-export const AI_BUSY = "Google's AI is too busy right now. Please try again in a few minutes.";
+export const AI_BUSY = "Loopy is busy right now. Please try again in a few minutes.";
 
 /** The run's result if it's done in time; the run itself carries on either way. */
 export async function settleWithin<T>(run: Promise<T>, ms = ANSWER_WITHIN_MS): Promise<{ done: true; value: T } | { done: false }> {

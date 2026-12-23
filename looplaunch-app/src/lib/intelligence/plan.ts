@@ -14,6 +14,7 @@
 import { MIN_PLAN_STEPS, planDayLines } from "@/lib/plan-email/plan";
 import { stripDashes, stripMarks } from "./humanize";
 import { cleanCaption } from "./instagram";
+import { dateOfDay, firstDayOf, isYmd, localYmd, shortDate, weekCodes } from "./start-date";
 import type { MindMapBranch, MindMapData, MindMapLeaf } from "./mind-map";
 import { isContentQuestion, isContentRedirect } from "./strategy-chat";
 import type { AskSection, ChatMessage, HookOption, PlanDay, ScriptStatus, StrategyPlan, VideoScript } from "./types";
@@ -143,6 +144,57 @@ export function historyFor(messages: ChatMessage[], section: AskSection): ChatMe
   return messages.filter((m) => !elsewhere.has(m.id));
 }
 
+// ─── Deleting a question ───
+
+const strategyKey = (messages: ChatMessage[]) => strategyAnswers(messages).map((s) => s.message.id).join(" ");
+
+/**
+ * The messages that deleting one follow-up removes (the founder, 2026-12-22: a delete button on every
+ * follow-up, and deleting a question deletes Loopy's answer too): a question with everything Loopy said
+ * to it, up to the next question (its answer, and any older retry saved after it), or an answer saved
+ * without its question. Null when the id isn't a follow-up: a strategy, the prompt that asked for it,
+ * or anything not in the conversation. The strategies hold the plan, the scripts and the ticked days,
+ * so a delete that would change which answers are strategies (an answer left behind could take a
+ * strategy's place) removes nothing either.
+ */
+export function followUpToDelete(messages: ChatMessage[], messageId: string): string[] | null {
+  const { turns, strategyIds } = conversationTurns(messages);
+  const turn = turns.find((t) => t.question?.id === messageId || t.answer?.id === messageId);
+  if (!turn) return null;
+  const ids: string[] = [];
+  if (turn.question) {
+    const at = messages.indexOf(turn.question);
+    ids.push(turn.question.id);
+    for (let i = at + 1; i < messages.length && messages[i].role === "assistant" && !strategyIds.has(messages[i].id); i++) ids.push(messages[i].id);
+  } else if (turn.answer) {
+    ids.push(turn.answer.id);
+  }
+  const gone = new Set(ids);
+  return strategyKey(messages) === strategyKey(messages.filter((m) => !gone.has(m.id))) ? ids : null;
+}
+
+/**
+ * Messages taken out of a conversation, put back where they were (each after the message that came
+ * before it then), for a delete the server refused. Anything added meanwhile stays.
+ */
+export function putBack(current: ChatMessage[], before: ChatMessage[], ids: Iterable<string>): ChatMessage[] {
+  const back = new Set(ids);
+  const out = current.filter((m) => !back.has(m.id));
+  before.forEach((message, i) => {
+    if (!back.has(message.id)) return;
+    let at = 0;
+    for (let j = i - 1; j >= 0; j--) {
+      const k = out.findIndex((m) => m.id === before[j].id);
+      if (k >= 0) {
+        at = k + 1;
+        break;
+      }
+    }
+    out.splice(at, 0, message);
+  });
+  return out;
+}
+
 // ─── Plans ───
 
 const DAY_NAMES: Record<string, string> = { MON: "Monday", TUE: "Tuesday", WED: "Wednesday", THU: "Thursday", FRI: "Friday", SAT: "Saturday", SUN: "Sunday" };
@@ -151,6 +203,20 @@ const DAY_NAMES: Record<string, string> = { MON: "Monday", TUE: "Tuesday", WED: 
 export const dayName = (day: string) => DAY_NAMES[day] ?? day;
 /** "MON" → "Mon" */
 export const dayShort = (day: string) => (DAY_NAMES[day] ?? day).slice(0, 3);
+
+/** A day as the page names it: "Tuesday 22 Dec" when the plan has dates (start-date.ts), else "Tuesday". */
+export const dayLabel = (d: Pick<PlanDay, "day" | "date">) => (d.date ? `${dayName(d.day)} ${shortDate(d.date)}` : dayName(d.day));
+/** "Tue 22 Dec", or "Tue" for a plan without dates. */
+export const dayShortLabel = (d: Pick<PlanDay, "day" | "date">) => (d.date ? `${dayShort(d.day)} ${shortDate(d.date)}` : dayShort(d.day));
+
+/** A week's days with their real dates, for a strategy with a start date (week 1 is its own week). Unchanged without one. */
+export function withDates(days: PlanDay[], startDate: string | undefined, week = 1): PlanDay[] {
+  if (!isYmd(startDate)) return days;
+  return days.map((d) => {
+    const date = dateOfDay(startDate, d.day, week);
+    return date ? { ...d, date } : d;
+  });
+}
 
 /** One line of plain text: Loopy sometimes writes markdown inside its JSON, and the page shows the stars. */
 const oneLine = (value: unknown, max: number): string =>
@@ -203,9 +269,12 @@ export function shortTitle(step: string, words = 6): string {
   return text || step;
 }
 
-/** The strategy's days as the plan starts them: each day's line, word for word. */
-export function planDaysFrom(markdown: string): PlanDay[] {
-  return planDayLines(stripDashes(markdown)).map(({ day, step }) => ({ day, task: step, title: shortTitle(step), steps: [] }));
+/**
+ * The strategy's days as the plan starts them: each day's line, word for word, in the order its
+ * week runs (from the start date's weekday, or Monday for analyses without one).
+ */
+export function planDaysFrom(markdown: string, startDate?: string): PlanDay[] {
+  return planDayLines(stripDashes(markdown), firstDayOf(startDate)).map(({ day, step }) => ({ day, task: step, title: shortTitle(step), steps: [] }));
 }
 
 /**
@@ -258,18 +327,29 @@ export function cleanPlan(raw: unknown, days: PlanDay[]): StrategyPlan | null {
   };
 }
 
-const WEEK = ["MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN"];
-
-/** The days of a later week, as Loopy wrote them with its scripts. Empty when they aren't a week's plan. */
-export function cleanWeekDays(raw: unknown): PlanDay[] {
+/**
+ * The days of a later week, as Loopy wrote them with its scripts. Empty when they aren't a week's
+ * plan. They run in the same order as the strategy's own week: from the start date's weekday, so a
+ * week that started on Tuesday 22 December is followed by Tuesday 29 December to Monday 4 January.
+ */
+export function cleanWeekDays(raw: unknown, startDate?: string): PlanDay[] {
   const list = record(raw).days;
+  const week = weekCodes(firstDayOf(startDate));
   const days = (Array.isArray(list) ? list : []).slice(0, 7).map((item, i): PlanDay => {
     const d = record(item);
     const task = oneLine(d.task, 400);
     const minutes = typeof d.minutes === "number" && d.minutes >= 5 && d.minutes <= 480 ? Math.round(d.minutes / 5) * 5 : undefined;
-    return { day: WEEK[i], task, title: oneLine(d.title, 48) || shortTitle(task), minutes, steps: lines(d.steps, 5, 280), why: oneLine(d.why, 300) || undefined };
+    return { day: week[i], task, title: oneLine(d.title, 48) || shortTitle(task), minutes, steps: lines(d.steps, 5, 280), why: oneLine(d.why, 300) || undefined };
   });
   return days.length >= MIN_PLAN_STEPS && days.every((d) => d.task) ? days : [];
+}
+
+/** One day's entry as Loopy rewrote it to match a new script (script-change.ts), or null without a task. */
+export function cleanDayEntry(raw: unknown): Pick<PlanDay, "title" | "task" | "steps" | "why"> | null {
+  const d = record(raw);
+  const task = oneLine(d.task, 400);
+  if (!task) return null;
+  return { title: oneLine(d.title, 48) || shortTitle(task), task, steps: lines(d.steps, 5, 280), why: oneLine(d.why, 300) || undefined };
 }
 
 const plain = (text: string) =>
@@ -427,12 +507,12 @@ function opening(text: string): StrategyPlan["bigIdea"] {
 }
 
 /** What the tabs can show from the strategy's text alone: before Loopy's plan arrives, or if it can't be written. */
-export function planFromMarkdown(markdown: string): StrategyPlan {
+export function planFromMarkdown(markdown: string, startDate?: string): StrategyPlan {
   const text = stripDashes(markdown);
   return {
     bigIdea: opening(text),
     ...tracking(text),
-    days: planDaysFrom(text),
+    days: planDaysFrom(text, startDate),
     ...stopStart(text),
     sections: headedSections(text),
     source: "parsed",
@@ -458,14 +538,29 @@ function tidyPlan(plan: StrategyPlan): StrategyPlan {
   };
 }
 
-/** The plan to show for a strategy answer: Loopy's when written, else read from the text. */
-export const planOf = (message: ChatMessage): StrategyPlan => (message.plan ? tidyPlan(message.plan) : planFromMarkdown(message.content));
-
-/** The first day not yet ticked off (0 = Monday), or -1 when every day is done. */
-export function nextDayIndex(plan: StrategyPlan, done: number[] | undefined): number {
-  const ticked = new Set(done ?? []);
-  return plan.days.findIndex((_, i) => !ticked.has(i));
+/**
+ * The plan to show for a strategy answer: Loopy's when written, else read from the text. A strategy
+ * written for a chosen start date gets each day's real date (never saved: worked out from the date).
+ */
+export function planOf(message: ChatMessage): StrategyPlan {
+  const plan = message.plan ? tidyPlan(message.plan) : planFromMarkdown(message.content, message.startDate);
+  return isYmd(message.startDate) ? { ...plan, days: withDates(plan.days, message.startDate) } : plan;
 }
+
+/**
+ * The next day to do, or -1 when every day is done. For a plan with dates it follows the calendar:
+ * the first day not ticked off from today on (day 1 before the plan starts), falling back to the
+ * first one not ticked off once those days have passed. Without dates, the first not ticked off.
+ * `today` is the browser's own date (start-date.ts localYmd).
+ */
+export function nextDayIndex(plan: StrategyPlan, done: number[] | undefined, today = localYmd()): number {
+  const ticked = new Set(done ?? []);
+  const fromToday = plan.days.findIndex((d, i) => !ticked.has(i) && d.date !== undefined && d.date >= today);
+  return fromToday >= 0 ? fromToday : plan.days.findIndex((_, i) => !ticked.has(i));
+}
+
+/** The plan day that falls on today's date, or -1 (always -1 for a plan without dates). */
+export const todayIndex = (plan: StrategyPlan, today = localYmd()) => plan.days.findIndex((d) => d.date === today);
 
 // ─── Scripts ───
 
@@ -522,15 +617,16 @@ export function scriptText(s: VideoScript): string {
 }
 
 /**
- * The day on each script's card: "Tuesday", or "Tuesday, video 1 of 2" when the plan puts more
- * than one video on a day, so two cards that both say Tuesday read as a pair, not a mistake.
+ * The day on each script's card: "Tuesday" ("Tuesday 22 Dec" for a plan with dates), or "Tuesday,
+ * video 1 of 2" when the plan puts more than one video on a day, so two cards that both say
+ * Tuesday read as a pair, not a mistake.
  */
 export function scriptDayLabels(scripts: VideoScript[], plan: StrategyPlan): Record<string, string> {
   const byDay = new Map<number, string[]>();
   for (const s of scripts) if (s.day) byDay.set(s.day, [...(byDay.get(s.day) ?? []), s.id]);
   const labels: Record<string, string> = {};
   for (const [day, ids] of byDay) {
-    const name = plan.days[day - 1] ? dayName(plan.days[day - 1].day) : `Day ${day}`;
+    const name = plan.days[day - 1] ? dayLabel(plan.days[day - 1]) : `Day ${day}`;
     ids.forEach((id, i) => {
       labels[id] = ids.length > 1 ? `${name}, video ${i + 1} of ${ids.length}` : name;
     });
@@ -690,8 +786,8 @@ export function mindMapFromPlan(plan: StrategyPlan, scripts: VideoScript[] | und
       detail: `${plan.days.length} short tasks, one a day. ${doneCount} of ${plan.days.length} done.`,
       leaves: plan.days.map((d, i) => ({
         kind: "day",
-        label: `${dayShort(d.day)} · ${d.title}`,
-        title: `${dayName(d.day)}: ${d.title}`,
+        label: `${dayShortLabel(d)} · ${d.title}`,
+        title: `${dayLabel(d)}: ${d.title}`,
         detail: d.task,
         list: d.steps.length ? d.steps : undefined,
         note: d.why ? `Why it matters: ${d.why}` : undefined,
@@ -732,11 +828,17 @@ export function mindMapFromPlan(plan: StrategyPlan, scripts: VideoScript[] | und
 
 // ─── What a question's tab shows, for Loopy ───
 
-/** The Strategy tab's own rule, for the questions strategy-chat.ts doesn't catch by itself. */
-const STRATEGY_ONLY = `This tab is for strategy only: positioning, buyers, pricing, competitors, channels, budget, offers and the order to do things in.
+/**
+ * The Strategy tab's own rule, for the questions strategy-chat.ts doesn't catch by itself. A week
+ * runs in the strategy's own order: Monday to Sunday, or from the weekday the founder started on.
+ */
+const strategyOnly = (startDate?: string) => {
+  const week = weekCodes(firstDayOf(startDate));
+  return `This tab is for strategy only: positioning, buyers, pricing, competitors, channels, budget, offers and the order to do things in.
 - If the question is about making content (what to film, write, caption or post), don't answer it here. Reply with one short line, like: "You can ask me about that in the Content section." No ideas, no hooks, no script, and leave followUpQuestions empty.
-- If they ask for another week, or next week's plan, start the answer with a "## 7 DAYS" section (MON to SUN, one line a day, like the first one). Build on the week they have instead of repeating it.
+- If they ask for another week, or next week's plan, start the answer with a "## 7 DAYS" section (${week[0]} to ${week[6]}, one line a day, like the first one). Build on the week they have instead of repeating it.
 - followUpQuestions are only the big strategy decisions that come next (which buyers, what price, which competitor, what to bet on, what could go wrong). Never about content, scripts, reels, captions or posting, and never small tasks.`;
+};
 
 /** The Content tab's own rule: its videos are all Reels. */
 const REELS_ONLY = `Every video here is an Instagram Reel. Video ideas and scripts you give are Reels: never suggest YouTube Shorts or TikToks, even when the plan mentions them.`;
@@ -759,7 +861,7 @@ function scriptsBrief(strategy: ChatMessage, plan: StrategyPlan): string {
  */
 export function sectionContextFor(section: AskSection, strategy: ChatMessage | undefined, label = "strategy"): string {
   const tab = `The founder is on the ${section === "content" ? "Content" : "Strategy"} tab of their analysis page.`;
-  if (!strategy) return section === "strategy" ? `${tab}\n${STRATEGY_ONLY}` : tab;
+  if (!strategy) return section === "strategy" ? `${tab}\n${strategyOnly()}` : tab;
   const plan = planOf(strategy);
   const scripts = strategy.scripts ?? [];
 
@@ -770,7 +872,7 @@ export function sectionContextFor(section: AskSection, strategy: ChatMessage | u
   }
 
   const done = new Set(strategy.doneDays ?? []);
-  const days = plan.days.map((d, i) => `- ${dayShort(d.day)}${done.has(i) ? " (done)" : ""}: ${d.title}. ${d.task}`).join("\n");
+  const days = plan.days.map((d, i) => `- ${dayShortLabel(d)}${done.has(i) ? " (done)" : ""}: ${d.title}. ${d.task}`).join("\n");
   const outline = [
     plan.bigIdea ? `Big idea: ${plan.bigIdea.line}` : "",
     plan.northStar ? `North Star: ${plan.northStar.metric}` : "",
@@ -784,5 +886,5 @@ export function sectionContextFor(section: AskSection, strategy: ChatMessage | u
     .join("\n");
   return section === "content"
     ? `${tab} It's where they make the content for their ${label}. ${REELS_ONLY} ${NO_SCRIPTS} Anything else about content (ideas, hooks, captions, when to post) you answer here, for this plan:\n${outline}`
-    : `${tab} It shows their ${label} as a plan they work through day by day:\n${outline}\n\n${STRATEGY_ONLY}`;
+    : `${tab} It shows their ${label} as a plan they work through day by day:\n${outline}\n\n${strategyOnly(strategy.startDate)}`;
 }

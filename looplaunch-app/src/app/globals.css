@@ -78,6 +78,22 @@
   --c-green-hover: #213629;
   --c-green-fill: #24513A;
   --c-on-heart: #FFFFFF;
+  /* The founder's own question in a follow-up thread: a violet-grey a clear step up from the answer's
+     surface (1.5:1) and lighter than the purple tint, so it reads as "mine", not as a "now" band */
+  --c-ask: #36304C;
+  --c-ask-hover: #433B5C;
+  /* The Search intel column beside the strategy (.ll-intel below): a zinc grey panel, lighter than the
+     cards, so the paid research doesn't read as more strategy. The tiles inside it are black like the cards;
+     the lines give them an edge, and the Ads switch's thumb is a lifted grey on its black track. */
+  --c-intel: #27272A;
+  --c-intel-tile: #111114;
+  --c-intel-hover: #18181B;
+  --c-intel-line: #3F3F46;
+  --c-intel-rule: #52525B;
+  --c-intel-well: #0C0C0F;
+  --c-intel-thumb: #2A2A30;
+  --c-intel-muted: #A1A1AA;
+  --c-intel-count: 0.95;
   /* Behind dialogs, and how strong shadows are */
   --c-scrim: rgb(0 0 0 / 0.75);
   --c-scrim-soft: rgb(0 0 0 / 0.6);
@@ -160,6 +176,18 @@
   --c-green-hover: #D2EBDB;
   --c-green-fill: #B4DFC5;
   --c-on-heart: #3A0D27;
+  --c-ask: #DAD2F0;
+  --c-ask-hover: #CCC2EA;
+  /* The Search intel column: a mid grey panel, clearly darker than the page, with white tiles */
+  --c-intel: #D4D4D4;
+  --c-intel-tile: #FFFFFF;
+  --c-intel-hover: #EFEFEF;
+  --c-intel-line: #C2C2C2;
+  --c-intel-rule: #9A9A9A;
+  --c-intel-well: #C6C6C6;
+  --c-intel-thumb: #FFFFFF;
+  --c-intel-muted: #505055;
+  --c-intel-count: 0.85;
   --c-scrim: rgb(23 23 27 / 0.45);
   --c-scrim-soft: rgb(23 23 27 / 0.35);
   --c-shade: 0.28;
@@ -176,6 +204,22 @@
 :root[data-theme="light"]:not(:has([data-always-dark])) .ll-logo {
   filter: invert(1);
   mix-blend-mode: multiply;
+}
+
+/* The Search intel column on the Strategy tab sits on the grey --c-intel (bg-intel). Inside it, the usual
+   names point at shades made for that grey, so every tile, chip, line and label keeps reading
+   (each word colour measured at 4.5:1 or more on the panel, a tile and a hovered tile, in both modes). */
+.ll-intel {
+  --c-field: var(--c-intel-tile);
+  --c-thumb: var(--c-intel-thumb);
+  --c-hover: var(--c-intel-hover);
+  --c-line: var(--c-intel-line);
+  --c-hair: var(--c-intel-line);
+  --c-line-hover: var(--c-intel-rule);
+  --c-well: var(--c-intel-well);
+  --c-muted: var(--c-intel-muted);
+  --c-danger: var(--c-danger-soft);
+  --c-count: var(--c-intel-count);
 }
 
 /* ─── Design Tokens (Strict Loop Launch Palette) ─── */
@@ -260,6 +304,9 @@
   --color-green-hover: var(--c-green-hover);
   --color-green-fill: var(--c-green-fill);
   --color-on-heart: var(--c-on-heart);
+  --color-ask: var(--c-ask);
+  --color-ask-hover: var(--c-ask-hover);
+  --color-intel: var(--c-intel);
   --color-scrim: var(--c-scrim);
   --color-scrim-soft: var(--c-scrim-soft);
   --color-background: var(--background);
@@ -527,9 +574,6 @@ html[data-arriving] header { animation: ll-arrive 0.5s var(--ease-out) both; }
 :root[data-theme-fading] *::after {
   transition: background-color 0.35s ease, border-color 0.35s ease, color 0.35s ease, fill 0.35s ease, stroke 0.35s ease !important;
 }
-
-/* Loopy is drawn on near-black, so on the mind map's dark centre box it needs an edge in light mode */
-:root[data-theme="light"] .ll-loopy-ring { box-shadow: 0 0 0 2px var(--c-surface); }
 
 /* The button's icon: one shape. As the moon, a second circle bites into the disc; as the sun, the bite
    slides away, the disc shrinks and the rays turn out from behind it, one after another. */

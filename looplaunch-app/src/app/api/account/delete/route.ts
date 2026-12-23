@@ -12,9 +12,10 @@ import { createSupabaseServerClient, getCurrentUser } from "@/lib/auth/supabase-
 import { getSupabase } from "@/lib/db/supabase";
 import { deleteSessionsForUser } from "@/lib/intelligence/store";
 import { disconnectCalendar } from "@/lib/calendar/service";
+import { readJson } from "@/lib/security/request-body";
 
 export async function POST(request: Request) {
-  const body = (await request.json().catch(() => ({}))) as { confirm?: string };
+  const body = (await readJson(request)) as { confirm?: string };
   if (body.confirm !== "DELETE") {
     return NextResponse.json({ error: "Confirmation missing." }, { status: 400 });
   }

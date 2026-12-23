@@ -28,7 +28,7 @@ export function SlowNote({ className = "" }: { className?: string }) {
             transition={{ duration: 0.3, ease: EASE_OUT }}
             className="text-[14px] leading-relaxed text-soft max-w-[52ch]"
           >
-            Google&apos;s AI is very busy right now, so this can take a few minutes. Keep this page open and it will appear here.
+            Loopy is very busy right now, so this can take a few minutes. Keep this page open and it will appear here.
           </motion.p>
         )}
       </AnimatePresence>

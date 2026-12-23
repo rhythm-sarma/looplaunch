@@ -7,6 +7,7 @@ import { ChevronDown } from "lucide-react";
 import { SettingsSection } from "@/components/profile/SettingsSection";
 import { FIELD, LABEL, PRIMARY_INLINE, SECONDARY_INLINE } from "@/components/ui/fields";
 import { PLAN_SEND_HOURS, hourLabel, type PlanEmailData, type PlanEmailStatus } from "@/lib/plan-email/plan";
+import { longDate } from "@/lib/intelligence/start-date";
 import { toast } from "@/lib/toast";
 
 /** Settings → Daily plan email: where every plan email's "change the time or stop" link lands. */
@@ -89,7 +90,8 @@ export function PlanEmailSettings({ data, accountEmail }: { data: PlanEmailData;
       ) : (
         <form onSubmit={save}>
           <p className="text-[14px] leading-6 text-soft">
-            Your plan for <span className="text-ink">{sub.company}</span>: day {sub.sentSteps} of {sub.totalSteps} sent. Day{" "}
+            Your plan for <span className="text-ink">{sub.company}</span>:{" "}
+            {sub.sentSteps === 0 ? `it starts ${sub.nextOn ? `on ${longDate(sub.nextOn)}` : "soon"}.` : `day ${sub.sentSteps} of ${sub.totalSteps} sent.`} Day{" "}
             {sub.sentSteps + 1} goes to <span className="text-ink break-all">{accountEmail}</span>.
           </p>
           <div className="mt-4 max-w-[240px]">
