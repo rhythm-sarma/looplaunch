@@ -144,6 +144,13 @@ describe("the search term and market", () => {
     assert.equal(contentTerm(profile({ category: "thrift clothing" })), "thrift clothing");
   });
 
+  test("the cut never ends on a little word like for or of", () => {
+    assert.equal(contentTerm(profile({ category: "western wear for women" })), "western wear");
+    assert.equal(contentTerm(profile({ category: "jewellery for the bride" })), "jewellery");
+    assert.equal(contentTerm(profile({ category: "cup of coffee" })), "cup of coffee");
+    assert.equal(contentTerm(profile({ category: "online fitness coaching" })), "online fitness coaching");
+  });
+
   test("a stored market comes back whole; old analyses get India", () => {
     const m = marketFromStored({ country: "India", searchLocation: "India", scope: "international", assumed: false });
     assert.equal(m.gl, "in");

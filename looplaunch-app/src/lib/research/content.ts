@@ -37,12 +37,18 @@ const NEWS_MAX_AGE_DAYS = 30;
 /**
  * A short term people actually search: Google Trends has little to say about long phrases.
  * "smartphones and electronics" → "smartphones"; "Smartphones, Computers, and Wearables" → "smartphones".
+ * The cut never leaves a dangling little word: "western wear for women" → "western wear", not
+ * "western wear for" (LittleBox's test run, 2026-12-25).
  */
 export function contentTerm(profile: Pick<CompanyIntelligence, "category" | "subIndustry" | "products" | "industry" | "name">): string {
   const source = categoryOf(profile) || (profile.industry || "").toLowerCase() || (profile.name || "").toLowerCase();
   const first = source.split(/\s*(?:,|&|\/|\band\b|\bor\b)\s*/).map((p) => p.trim()).find(Boolean) || source;
-  return first.split(/\s+/).slice(0, 3).join(" ").trim();
+  const words = first.split(/\s+/).filter(Boolean).slice(0, 3);
+  while (words.length > 1 && DANGLING.has(words[words.length - 1])) words.pop();
+  return words.join(" ").trim();
 }
+
+const DANGLING = new Set(["for", "of", "in", "with", "to", "the", "a", "an", "by", "on", "at", "from"]);
 
 // ──────────────────────────────────────────────
 // Best time to post

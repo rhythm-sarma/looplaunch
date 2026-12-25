@@ -9,6 +9,7 @@
 import { GoogleGenerativeAI } from "@google/generative-ai";
 import { sharedCache } from "@/lib/cache/shared-cache";
 import { getSupabase } from "@/lib/db/supabase";
+import { industryFilter, pickFrameworkMatches } from "./industry-codes";
 
 export interface FrameworkChunkMatch {
   id: number;
@@ -70,12 +71,31 @@ export async function generateEmbedding(text: string): Promise<number[] | null> 
 /** The frameworks only change when someone runs the ingest script, so a question asked again reuses its passages. */
 const retrieved = sharedCache<FrameworkRetrievalResult | null>("framework-context", { ttlMs: 6 * 60 * 60 * 1000, max: 200, keep: (result) => result !== null });
 
+/** What the search knows about the business: the profiler's industry, the onboarding pick and what it sells. */
+export interface FrameworkBusiness {
+  industry?: string;
+  pickedIndustry?: string;
+  coreOffer?: string;
+}
+
 /**
- * Retrieve framework knowledge relevant to a question and optional industry.
+ * The text that gets embedded: the question plus one line about the business. The built-in 7-day
+ * question names no industry ("Build a prioritized 7-Day execution strategy for Acme"), so without
+ * this line it lands nearest the general passages and the café's own F&B research never comes up.
+ */
+export function frameworkQuery(question: string, business?: FrameworkBusiness): string {
+  const industry = business?.industry?.trim() || business?.pickedIndustry?.trim();
+  const offer = business?.coreOffer?.trim().replace(/\s+/g, " ").slice(0, 200);
+  const about = [industry && `Industry: ${industry}.`, offer && `Sells: ${offer}`].filter(Boolean).join(" ");
+  return about ? `${question.trim()}\n\nBusiness: ${about}` : question.trim();
+}
+
+/**
+ * Retrieve framework knowledge relevant to a question and the business asking it.
  */
 export async function retrieveFrameworkContext(
   question: string,
-  industry?: string,
+  business?: FrameworkBusiness,
   options?: {
     matchCount?: number;
     matchThreshold?: number;
@@ -83,14 +103,21 @@ export async function retrieveFrameworkContext(
 ): Promise<FrameworkRetrievalResult> {
   const matchCount = options?.matchCount ?? 4;
   const matchThreshold = options?.matchThreshold ?? 0.35;
-  const key = JSON.stringify([question.trim(), industry ?? "", matchCount, matchThreshold]);
-  return (await retrieved.read(key, () => searchFrameworks(question, industry, matchCount, matchThreshold))) ?? NOTHING_FOUND;
+  const filter = industryFilter(business ?? {});
+  const query = frameworkQuery(question, business);
+  const key = JSON.stringify([query, filter ?? "", matchCount, matchThreshold]);
+  return (
+    (await retrieved.read(key, () => {
+      console.log(`[RAG] Industry "${business?.industry ?? ""}" (picked "${business?.pickedIndustry ?? ""}") searches as: ${filter ?? "general only"}`);
+      return searchFrameworks(query, filter, matchCount, matchThreshold);
+    })) ?? NOTHING_FOUND
+  );
 }
 
 const NOTHING_FOUND: FrameworkRetrievalResult = { matches: [], formattedContext: "", used: false };
 
 /** Null when the search itself failed, so the next question tries again. */
-async function searchFrameworks(question: string, industry: string | undefined, matchCount: number, matchThreshold: number): Promise<FrameworkRetrievalResult | null> {
+async function searchFrameworks(question: string, industry: string | null, matchCount: number, matchThreshold: number): Promise<FrameworkRetrievalResult | null> {
   try {
     // 1. Generate embedding for user query
     const embedding = await generateEmbedding(question);
@@ -104,9 +131,12 @@ async function searchFrameworks(question: string, industry: string | undefined, 
       return null;
     }
 
+    // Asks for ten times what it keeps, so the business's own industry can be picked out of them
+    // (pickFrameworkMatches: the general strategy template otherwise takes every slot for some; an
+    // AI agency's best SaaS passage came 23rd on 2026-12-25)
     const { data, error } = await supabase.rpc("match_framework_chunks", {
       query_embedding: embedding,
-      match_count: matchCount,
+      match_count: matchCount * 10,
       match_threshold: matchThreshold,
       filter_industry: industry || null,
     });
@@ -117,14 +147,14 @@ async function searchFrameworks(question: string, industry: string | undefined, 
       return null;
     }
 
-    const matches: FrameworkChunkMatch[] = (data || []) as FrameworkChunkMatch[];
+    const matches = pickFrameworkMatches((data || []) as FrameworkChunkMatch[], industry, matchCount);
 
     if (matches.length === 0) {
       console.log(`[RAG] No framework chunks matched threshold (${matchThreshold})`);
       return NOTHING_FOUND;
     }
 
-    console.log(`[RAG] Retrieved ${matches.length} framework chunk(s) for query: "${question.slice(0, 50)}..."`);
+    console.log(`[RAG] Retrieved ${matches.length} framework chunk(s) (${matches.map((m) => m.metadata?.industry ?? "?").join(", ")}) for query: "${question.slice(0, 50)}..."`);
 
     // 3. Format into structured markdown context for the prompt
     const formattedContext = matches

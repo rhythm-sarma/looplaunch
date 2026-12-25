@@ -260,7 +260,11 @@ async function answerAndSave(
       ? // Favour pages from the market this analysis researched (India for most businesses).
         researchQuestion(analysis.searchQuery, { country: session.marketIntelligence.research?.market.country })
       : null,
-    retrieveFrameworkContext(question, session.companyIntelligence?.industry),
+    retrieveFrameworkContext(question, {
+      industry: session.companyIntelligence?.industry,
+      pickedIndustry: session.onboardingInput?.industry,
+      coreOffer: session.onboardingInput?.coreOffer,
+    }),
   ]);
   const researchResults: TavilySearchResult[] = research?.results ?? [];
   const researchStatus: "success" | "no_results" | "failed" | "unconfigured" = research?.status ?? "unconfigured";

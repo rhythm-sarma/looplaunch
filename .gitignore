@@ -36,3 +36,9 @@ pnpm-debug.log*
 .claude/skills/
 .agents/skills/
 skills-lock.json
+
+# The founder's framework documents (old and new, 2026-12-24: "It should not be public").
+# The repo is public, so they stay on this Mac only; the app reads them from Supabase
+# framework_chunks once ingested. They were also removed from the personal repo's history.
+looplaunch-app/data/frameworks/*
+!looplaunch-app/data/frameworks/README.md

@@ -60,11 +60,13 @@ export function WaitlistHero() {
         transition={{ duration: 0.7, delay: 0.4, ease: "easeOut" }}
         className="relative z-10 my-auto flex w-full max-w-xl flex-col items-center py-10 text-center"
       >
-        {/* Two centered lines, like the lines below it; scales down on the narrowest phones so
-            "Your virtual CMO" stays on one line */}
+        {/* The name sits in the pill and the heading is the promise alone (founder's call, 2026-12-24:
+            the pill came back and the white "LoopLaunch:" line went). Scales down on the narrowest
+            phones so "Your virtual CMO" stays on one line. */}
+        <span className="mb-6 rounded-full border border-white/15 bg-black/40 px-4 py-1.5 text-sm font-medium text-text-secondary backdrop-blur">
+          Loop Launch
+        </span>
         <h1 className="text-[clamp(1.75rem,9.2vw,2.25rem)] font-semibold leading-tight tracking-tight sm:text-6xl">
-          LoopLaunch:
-          <br />
           Your virtual CMO
         </h1>
         {/* One clause per line from sm up, so the lines stack evenly; phones balance the first two and
